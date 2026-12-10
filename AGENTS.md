@@ -6,10 +6,11 @@ Context voor AI-agents die in deze repository werken.
 
 Gedeelde AI-agent-configuratie van The Dutch Vision Group. De repo is de enige
 source of truth; alles wordt via **symlinks** naar de globale mappen van agent
-harnesses gesynchroniseerd (Claude-configuratie in `claude/configs/` via een
-JSON-merge), dus wijzigingen zijn direct zichtbaar in de gelinkte bestanden.
-OpenCode laadt agent- en configuratiewijzigingen na een herstart; Claude Code
-na een nieuwe sessie.
+harnesses gesynchroniseerd (configuratie in `claude/configs/` en
+`antigravity/configs/` via een JSON-merge), dus wijzigingen zijn direct
+zichtbaar in de gelinkte bestanden. OpenCode laadt agent- en
+configuratiewijzigingen na een herstart; Claude Code en de Antigravity CLI na
+een nieuwe sessie.
 
 ## Structuur
 
@@ -26,6 +27,10 @@ na een nieuwe sessie.
 | `claude/agents/*.md` | Claude Code subagents (frontmatter + body = system prompt) | `~/.claude/agents/` (per bestand) |
 | `claude/configs/tdvg-settings.json` | Claude Code permissies (ask/deny, TDVG-keys) | `~/.claude/settings.json` (JSON-merge) |
 | `claude/configs/tdvg-mcp.json` | Claude Code MCP-servers (context7, deepwiki) | `~/.claude.json` → `mcpServers` (JSON-merge) |
+| `antigravity/AGENTS.md` | Antigravity CLI globale regels (Antigravity-versie van `claude/CLAUDE.md`) | `~/.gemini/config/AGENTS.md` (symlink) |
+| `antigravity/agents/*.md` | Antigravity custom agents (frontmatter + body = system prompt) | `~/.gemini/config/agents/` (per bestand) |
+| `antigravity/configs/tdvg-settings.json` | Antigravity CLI permissies (deny-regels) | `~/.gemini/antigravity-cli/settings.json` (JSON-merge) |
+| `antigravity/configs/tdvg-mcp.json` | Antigravity MCP-servers (context7, deepwiki) | `~/.gemini/config/mcp_config.json` (JSON-merge) |
 | `scripts/link.py` | Het sync-script | — |
 
 > Let op met versie-afhankelijke config-keys: OpenCode valideert streng en
@@ -41,7 +46,10 @@ na een nieuwe sessie.
   **XML-structuur** (zie skill `writing-prompts`), kort en delegerend aan een
   skill. Bestandsnaam = agent-naam. Taal: Engels. Claude-agents
   (`claude/agents/`) gebruiken andere frontmatter (`skills`, `model`, `effort`,
-  `disallowedTools`); zie de README.
+  `disallowedTools`), Antigravity-agents (`antigravity/agents/`) `name`,
+  `tools`, `subagent`, `mainAgent` en `model` (`inherit`/`flash`/`pro`); zie
+  de README. Agent-prompts bestaan per harness: houd ze inhoudelijk synchroon,
+  net als `antigravity/AGENTS.md` met `claude/CLAUDE.md`.
 - **`opencode/configs/` is gereserveerd**: deze submap wordt NOOIT 1-op-1 naar
   `~/.config/opencode/` gekopieerd; elk bestand heeft een vaste mapping in
   `CONFIG_FILE_MAP` in `scripts/link.py`. Nieuwe config-bestanden vereisen dus
@@ -49,32 +57,41 @@ na een nieuwe sessie.
 - **`claude/configs/` is gereserveerd**: deze submap wordt NOOIT gesymlinkt;
   elk bestand wordt JSON-merged naar het doel uit `MERGE_FILE_MAP` in
   `scripts/link.py`. Nieuwe config-bestanden vereisen dus een regel in die map.
+- **`antigravity/configs/` is gereserveerd**: idem, met een eigen merge-map in
+  `scripts/link.py` (dezelfde bestandsnamen als in `claude/configs/`, andere
+  doelen).
 - **Persoonlijke laag is heilig**: `~/.config/opencode/opencode.jsonc` (en
   `plugins/`, `node_modules/`, `package*.json` aldaar) worden nooit door de
   sync aangeraakt. **Uitzondering (Claude Code):** `link.py` merget alleen de
   TDVG-keys uit `claude/configs/` additief in `~/.claude/settings.json` en
   `~/.claude.json` (backup, interactieve conflicten, omkeerbaar via `unlink`)
-  en raakt verder niets in die bestanden aan.
+  en raakt verder niets in die bestanden aan. **Idem (Antigravity CLI):** de
+  TDVG-keys uit `antigravity/configs/` in
+  `~/.gemini/antigravity-cli/settings.json` en
+  `~/.gemini/config/mcp_config.json`.
 - **Nooit secrets in de repo**: API-keys/tokens/MCP-credentials horen in de
   persoonlijke `opencode.jsonc`, nooit in `opencode/` of `skills/`.
 
 ## Werken met link.py
 
 ```bash
-uv run scripts/link.py status   # status-tabellen (skills + OpenCode- + Claude-items)
+uv run scripts/link.py status   # status-tabellen (skills + OpenCode-, Claude- en Antigravity-items)
 uv run scripts/link.py link     # interactief linken
 uv run scripts/link.py unlink   # getrackte symlinks verwijderen
 uv run scripts/link.py list     # harnesses, skills en items tonen
 ```
 
 - Vereist Python ≥ 3.14 + [uv](https://docs.astral.sh/uv/).
-- Non-interactive: `--skills=`, `--harnesses=`, `--opencode=` en `--claude=`
-  (CSV), `--skip-skills`, `--skip-opencode`, `--skip-claude`.
+- Non-interactive: `--skills=`, `--harnesses=`, `--opencode=`, `--claude=` en
+  `--antigravity=` (CSV), `--skip-skills`, `--skip-opencode`, `--skip-claude`,
+  `--skip-antigravity`.
+- Zonder filters ruimt `unlink` alles op wat getrackt is; met filters alleen de
+  categorieën waarvan de vlag is meegegeven.
 - Item-keys zijn repo-relatieve paden, bv.
   `opencode/agents/code-reviewer.md` of `opencode/configs/tdvg-standards.json`.
 - State staat in `scripts/.link-state.json` (v3, gitignored). Alleen getrackte
   symlinks worden ge-unlinkt; echte bestanden worden nooit verwijderd. Claude-
-  merges worden alleen teruggedraaid voor wat `link.py` zelf heeft toegevoegd
+  en Antigravity-merges worden alleen teruggedraaid voor wat `link.py` zelf heeft toegevoegd
   of overschreven.
 - Managed items (doel onder `/etc/`) vereisen root; zonder root skipt het
   script ze met een waarschuwing.
@@ -83,14 +100,16 @@ uv run scripts/link.py list     # harnesses, skills en items tonen
 
 - Custom orchestrator blijft coordinator: alle implementaties/fixes gaan naar `implementer`, nooit naar uitgeschakelde `general`. Implementer bezit tests én broncode via Red–Green–Refactor, erft het model en start geen eigen subagents of automatische commits.
 - In Claude Code is het hoofdgesprek de coordinator (de orchestrator is daar nog niet geporteerd); dezelfde regels gelden: implementatie via `implementer`, reviews onafhankelijk en achteraf.
+- In de Antigravity CLI is `orchestrator` een hoofdagent (te kiezen via `/agents`); zonder gekozen agent is het hoofdgesprek de coordinator. Implementatie gaat nooit naar de ingebouwde `self`, ad-hoc `define_subagent`-agents of `/swarm`/`/boost`/`/teamwork`, tenzij de gebruiker daar expliciet om vraagt.
 - Iedere fase/batch met Definition of Done krijgt achteraf onafhankelijke code- en TDD-review, plus security waar relevant. Voor zichtbare UI-wijzigingen kan de coordinator optioneel de puur visuele `ui-reviewer` inplannen (vereist screenshots of browser; vervangt geen andere review). `simple-code-checker` is optioneel per fase, maar elke gedelegeerde implementatie eindigt met één verplichte run over al het geschreven werk; de gebruiker beslist per bevinding, en zonder de agent is het BLOCKED. Afhankelijke fases wachten op vereiste verdicts/opgeloste blockers. Nieuwe-test- en TDD-reviewuitzonderingen vereisen elk afzonderlijk vooraf expliciet akkoord en alternatieve checks.
 - Gedelegeerde TDD-expert is advisory-only en wijzigt tests noch broncode; fixes gaan via coordinator naar implementer. Direct aangeroepen mag hij tests schrijven/verbeteren, nooit broncode. Geplande reviewstoelen worden niet dubbel genest gestart.
 - Bewijshergebruik vereist passende scope, revisie/fingerprint, commando's/resultaten, versies en omgeving. Reviewers beoordelen zelfstandig; gaps/veroudering/twijfel vragen gerichte verificatie. Iedere agent levert zijn benoemde rapport in de goedgekeurde runmap.
-- Wijzig nooit iets aan de persoonlijke laag van de gebruiker buiten deze repo, behalve de gedocumenteerde Claude-merge hierboven.
+- Wijzig nooit iets aan de persoonlijke laag van de gebruiker buiten deze repo, behalve de gedocumenteerde Claude- en Antigravity-merge hierboven.
 - Na het wijzigen van `scripts/link.py`: draai `uv run scripts/link.py status`
   en `uv run scripts/link.py list` ter verificatie.
 - Na het wijzigen van agents/configs: valideer JSON en vermeld dat OpenCode
   herstart moet worden (config wordt alleen bij opstarten geladen). Voor Claude
   Code: vermeld dat een nieuwe sessie nodig is (CLAUDE.md, agents en settings
-  worden bij sessiestart gelezen).
+  worden bij sessiestart gelezen). Voor de Antigravity CLI: idem, en sluit
+  lopende `agy`-sessies vóór een merge (de CLI herschrijft `settings.json`).
 - Houd deze AGENTS.md en de README.md synchroon met structurele wijzigingen.

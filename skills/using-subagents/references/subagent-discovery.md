@@ -17,7 +17,7 @@ Inventory the agents that ACTUALLY exist in the current environment, using the h
 
 - **Task/delegation tool listing** — most harnesses inject the available sub-agents (with descriptions) into the delegation tool's description. Read it.
 - **Agent directories** — agent definition files on disk (user-level and project-level). See `references/harness-notes.md` for the conventional locations per harness.
-- **CLI listing** — some harnesses offer a list command (e.g. `opencode agent list`, `/agents` in Claude Code).
+- **CLI listing** — some harnesses offer a list command (e.g. `opencode agent list`, `/agents` in Claude Code, `agy agents` in Antigravity CLI).
 
 Record the inventory in the work plan: which agents exist, which you selected, which you deliberately did NOT select.
 

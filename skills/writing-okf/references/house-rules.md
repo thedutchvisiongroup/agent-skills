@@ -79,7 +79,7 @@ Actor convention for `generated.by` and `verified[].by`:
 
 | Actor | Format | Example |
 |-------|--------|---------|
-| Agent | `<harness>/<model-id>` | `opencode/glm-5.3-flash`, `claude-code/claude-sonnet-5-5` |
+| Agent | `<harness>/<model-id>` | `opencode/glm-5.3-flash`, `claude-code/claude-sonnet-5-5`, `antigravity/gemini-4-neon-high` |
 | Human | `human:<id>` | `human:thim` |
 | Process | `process:<id>` | `process:finance-nightly` |
 

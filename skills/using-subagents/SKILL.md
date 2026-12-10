@@ -1,6 +1,6 @@
 ---
 name: using-subagents
-description: Coordinates approval-gated implementation with bounded workers, evidence reports and independent reviews. Use for delegated features, refactors, fixes and multi-part work. In TDVG harnesses (OpenCode, Claude Code), implementer owns tests/source through Red-Green-Refactor; every phase/batch requires code and post-implementation TDD review, separate advance-approved test exceptions and risk-triggered security review; every delegated implementation ends with a mandatory simplicity check. Preserves discovery, plan/storage approval, evidence reuse, resumed fixes, disjoint parallel work and bounded advisory nesting. Dedicated coordinators never implement project files themselves.
+description: Coordinates approval-gated implementation with bounded workers, evidence reports and independent reviews. Use for delegated features, refactors, fixes and multi-part work. In TDVG harnesses (OpenCode, Claude Code, Antigravity CLI), implementer owns tests/source through Red-Green-Refactor; every phase/batch requires code and post-implementation TDD review, separate advance-approved test exceptions and risk-triggered security review; every delegated implementation ends with a mandatory simplicity check. Preserves discovery, plan/storage approval, evidence reuse, resumed fixes, disjoint parallel work and bounded advisory nesting. Dedicated coordinators never implement project files themselves.
 ---
 
 # Using Subagents
@@ -257,7 +257,7 @@ Load these files as needed during the matching phase:
 | `references/quality-loops.md` | Phase 5 | Review loop, security trigger, fix-loop limits, reviewer rules |
 | `references/nesting-policy.md` | Phases 3–4 | Depth ≤ 2, advisory handoffs only, forbidden patterns |
 | `references/failure-modes.md` | All phases | Anti-pattern catalog with symptoms and fixes |
-| `references/harness-notes.md` | Phases 2–4 | OpenCode / Claude Code mechanics, per-harness mapping |
+| `references/harness-notes.md` | Phases 2–4 | OpenCode / Claude Code / Antigravity CLI mechanics, per-harness mapping |
 
 ## Templates
 

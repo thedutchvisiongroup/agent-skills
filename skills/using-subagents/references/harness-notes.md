@@ -7,6 +7,7 @@ The skill's core is harness-agnostic; this file maps its concepts to concrete me
 - Concept-to-mechanism map
 - OpenCode
 - Claude Code
+- Antigravity CLI
 - Generic fallback guidance
 
 ## Concept-to-mechanism map
@@ -55,6 +56,21 @@ The skill's core is harness-agnostic; this file maps its concepts to concrete me
 - **Isolation**: `isolation: worktree` gives the sub-agent its own git worktree — the write fan-out escape hatch (see `references/parallel-execution.md`).
 - **maxTurns**: cap turns per sub-agent (leaves ~8, mid-tier ~12) as a loop-circuit-breaker.
 - **TDVG policy**: no built-in agent types are denied; routing implementation to `implementer` is a prompt-level rule. `implementer` (inherit model, no Agent tool) owns tests and source. `code-reviewer`, `security-reviewer` and `simple-code-checker` (no Agent tool) run on `opus`; `tdd-expert` and `ui-reviewer` on `sonnet`. The coordinator role lives in the main conversation.
+
+## Antigravity CLI
+
+Verified against the Antigravity docs (`antigravity.google/docs`) for `agy` 1.5.x.
+
+- **Agents**: markdown files with YAML frontmatter in `~/.gemini/config/agents/<name>.md` (or `<name>/agent.md`; user), `.agents/agents/` (workspace) and `plugins/<name>/agents/`. Fields: `name`, `description` (drives delegation), `tools` (explicit list; an omitted `tools` gets only a small read-only default set, and an unknown tool name stops the agent from starting — `call_mcp_tool` is not in the registry; MCP servers from `mcp_config.json` are available to every agent regardless of `tools`), `subagent` (invokable via `invoke_subagent`), `mainAgent` (selectable as the primary agent), `model` (`inherit`, `flash` or `pro`), `commandExecutionPolicy` (`off`, `auto`, `eager`, `sandbox`), `mcpServers`, `skills`/`plugins` (`skills` does not preload skill content; tell the agent to activate its skills). There is no `temperature` or `effort` field and no per-path write permission.
+- **Primary agents**: `mainAgent: true` agents are chosen with `/agents` or `agy --agent <name>`; switching agents mid-conversation forks it.
+- **Dispatch**: `invoke_subagent` with a `Subagents` array (`Prompt`, `Role`, `TypeName`, optional `Workspace`). Several specs in one call run concurrently; sub-agents run asynchronously and start with a fresh context (no conversation history). When done, a sub-agent sends its result to the parent and goes idle.
+- **Resuming**: `send_message` to an idle sub-agent wakes it with its full prior context; use it for fix loops. `manage_subagents` lists or kills sub-agents.
+- **Built-in agents**: `research` (codebase research), `browser` (web pages, UI checks, screenshots) and `self` (a clone of the caller); `define_subagent` creates ad-hoc agents. `/swarm`, `/boost` and `/teamwork` are built-in multi-agent orchestrators, not TDVG routes.
+- **Question tool**: `ask_question`. Deny it to a worker by leaving it out of `tools`. Permission prompts from sub-agents bubble up to the user.
+- **Nesting**: hard limit of 10 levels. Block nesting per agent by leaving `invoke_subagent` out of `tools`. The skill's depth policy (depth ≤ 2, advisory only) still applies.
+- **Permissions**: sub-agents inherit the parent's command, file-scope and sandbox settings; global allow/ask/deny rules live in `~/.gemini/antigravity-cli/settings.json`. Hook payloads do not name the agent, so path-scoped write limits per agent are not possible.
+- **Isolation**: `Workspace: branch` gives the sub-agent its own git worktree; `inherit` shares the parent's workspace.
+- **TDVG policy**: routing implementation to `implementer` (sub-agent only, inherit model, no `invoke_subagent` or `ask_question`) is a prompt-level rule. The five specialists are sub-agent and primary agent; they keep `ask_question` for direct work only. `code-reviewer`, `security-reviewer` and `simple-code-checker` run on `pro`, `tdd-expert` and `ui-reviewer` on `flash`; `simple-code-checker` has no `invoke_subagent`. `orchestrator` is a primary agent only. Reviewer write limits, including shell writes, are prompt-level rules.
 
 ## Generic fallback guidance
 
