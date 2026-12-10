@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Link AI agent skills and OpenCode config from this repo into global directories.
+"""Link AI agent skills and harness config from this repo into global directories.
 
 Usage:
     uv run scripts/link.py status
@@ -7,7 +7,7 @@ Usage:
     uv run scripts/link.py unlink
     uv run scripts/link.py list
 
-Two kinds of things are synced:
+Four kinds of things are synced:
 
 1. **Skills** — individual skill folders from `<repo>/skills/<name>/` are
    symlinked into the global skills directory of each selected agent harness.
@@ -30,15 +30,36 @@ Two kinds of things are synced:
    `~/.claude/settings.json`, `tdvg-mcp.json` → `~/.claude.json`). Objects
    merge recursively, arrays are unioned, absent keys are set, `$schema` is
    skipped; a differing value asks keep/overwrite/skip. Keys not in the TDVG
-   file are never touched. Writes follow symlinks, make a `.bak-<ts>` copy,
-   are atomic and keep the file mode. Every change is recorded in the state
+   file are never touched. Writes follow symlinks, make a `.bak-<ts>` copy
+   (never readable more widely than its source), are atomic and keep the file
+   mode; a new file is owner-only (0600). Every change is recorded in the state
    file, so `unlink` reverts exactly those changes (values the user changed
-   since are left alone). `--claude=` takes item keys like
-   `claude/agents/implementer.md`; `--skip-claude` skips them all.
+   since are left alone). An existing empty file counts as `{}`. `--claude=`
+   takes item keys like `claude/agents/implementer.md`; `--skip-claude` skips
+   them all.
+
+4. **Antigravity items** — the same for the Antigravity CLI (`agy`): files
+   from `<repo>/antigravity/` are symlinked per file into `~/.gemini/config/`
+   (e.g. `AGENTS.md`, `agents/implementer.md`); the reserved subfolder
+   `<repo>/antigravity/configs/` is JSON-merged with the same rules (see
+   ANTIGRAVITY_MERGE_FILE_MAP: `tdvg-settings.json` →
+   `~/.gemini/antigravity-cli/settings.json`, which agy rewrites at startup,
+   and `tdvg-mcp.json` → `~/.gemini/config/mcp_config.json`, managed via
+   `/mcp`). `--antigravity=` takes keys like `antigravity/AGENTS.md`;
+   `--skip-antigravity` skips them all.
+
+`unlink` without filters removes everything tracked. With any filter it only
+touches the categories whose own flag is given: skill links with `--skills=` /
+`--harnesses=`, items with `--opencode=`, `--claude=` or `--antigravity=`
+(flags combine). An item key is only accepted by the flag of its own tree;
+unknown skills, harnesses or item keys are an error. A link that cannot be
+removed (e.g. a managed /etc target without root) is reported and stays
+tracked, the rest continues, and the run exits 1.
 
 The script is idempotent: existing correct symlinks are kept, broken symlinks
 are repaired, and real files/dirs trigger an interactive prompt before being
-replaced.
+replaced. A symlink or merge that fails in `link` is reported and not tracked;
+the rest continues and the run exits 1 (skips are not failures).
 """
 
 from __future__ import annotations
@@ -76,7 +97,7 @@ AGENTS_GLOBAL = HOME / ".agents" / "skills"
 # OpenCode sync: <repo>/opencode/** → ~/.config/opencode/** (per file).
 # The reserved subfolder opencode/configs/ is NOT copied 1:1; see CONFIG_FILE_MAP.
 OPENCODE_SOURCE_DIR = REPO_ROOT / "opencode"
-RESERVED_CONFIGS_DIR = "configs"  # reserved in both opencode/ and claude/
+RESERVED_CONFIGS_DIR = "configs"  # reserved in opencode/, claude/ and antigravity/
 OPENCODE_TARGET_DIR = HOME / ".config" / "opencode"
 MANAGED_TARGET_DIR = Path("/etc") / "opencode"
 
@@ -99,6 +120,19 @@ CLAUDE_STATE_FILENAME = ".claude.json"  # rewritten by Claude Code itself
 MERGE_FILE_MAP: dict[str, Path] = {
     "tdvg-settings.json": CLAUDE_TARGET_DIR / "settings.json",
     "tdvg-mcp.json": HOME / CLAUDE_STATE_FILENAME,
+}
+
+# Antigravity CLI (agy) sync: <repo>/antigravity/** → ~/.gemini/config/**
+# (per file, symlinks). The reserved antigravity/configs/ is JSON-merged like
+# claude/configs/: agy rewrites its settings.json at startup (a symlink would
+# be replaced) and manages mcp_config.json via /mcp.
+ANTIGRAVITY_SOURCE_DIR = REPO_ROOT / "antigravity"
+ANTIGRAVITY_TARGET_DIR = HOME / ".gemini" / "config"
+ANTIGRAVITY_SETTINGS_FILE = HOME / ".gemini" / "antigravity-cli" / "settings.json"
+
+ANTIGRAVITY_MERGE_FILE_MAP: dict[str, Path] = {
+    "tdvg-settings.json": ANTIGRAVITY_SETTINGS_FILE,
+    "tdvg-mcp.json": ANTIGRAVITY_TARGET_DIR / "mcp_config.json",
 }
 
 # Keys in a TDVG merge file that describe the file itself, not user config.
@@ -142,7 +176,8 @@ def _harnesses() -> dict[str, Harness]:
       - Gemini CLI: ~/.gemini/skills/   (+ reads .agents alias)
       - Claude Code:~/.claude/skills/   (does NOT read ~/.agents)
       - Windsurf:   ~/.codeium/windsurf/skills/   (does NOT read ~/.agents)
-      - Antigravity:~/.gemini/config/skills/      (does NOT read ~/.agents globally)
+      - Antigravity:~/.gemini/config/skills/      (App: does NOT read ~/.agents;
+                                                   CLI >= 1.5.16 also reads it)
     """
     return {
         "agents": Harness(
@@ -168,7 +203,7 @@ def _harnesses() -> dict[str, Harness]:
             key="antigravity",
             name="Google Antigravity",
             global_dir=HOME / ".gemini" / "config" / "skills",
-            note="Does NOT read ~/.agents globally; needs its own symlink.",
+            note="App needs its own symlink; the CLI (>= 1.5.16) also reads ~/.agents.",
         ),
     }
 
@@ -209,14 +244,18 @@ def discover_repo_skills() -> list[str]:
 def _item_target_for_key(key: str) -> Optional[Path]:
     """Reconstruct the target for an item key, even if the repo file no longer
     exists (needed for unlinking stale state)."""
+    trees = {
+        "opencode": (OPENCODE_TARGET_DIR, CONFIG_FILE_MAP),
+        "claude": (CLAUDE_TARGET_DIR, MERGE_FILE_MAP),
+        "antigravity": (ANTIGRAVITY_TARGET_DIR, ANTIGRAVITY_MERGE_FILE_MAP),
+    }
     root, _, rel = key.partition("/")
-    if root not in ("opencode", "claude") or not rel:
+    if root not in trees or not rel:
         return None
+    target_dir, config_map = trees[root]
     parts = rel.split("/")
     if parts[0] == RESERVED_CONFIGS_DIR:
-        config_map = CONFIG_FILE_MAP if root == "opencode" else MERGE_FILE_MAP
         return config_map.get(parts[-1])
-    target_dir = OPENCODE_TARGET_DIR if root == "opencode" else CLAUDE_TARGET_DIR
     return target_dir.joinpath(*parts)
 
 
@@ -239,7 +278,7 @@ def _discover_tree_items(
     config_map: dict[str, Path],
     config_kind: str,
 ) -> list[SyncItem]:
-    """Return the sync items for one source tree (opencode/ or claude/).
+    """Return the sync items for one source tree (opencode/, claude/ or antigravity/).
 
     Every file maps 1:1 (per file, symlink) into target_dir, EXCEPT the
     reserved configs/ subfolder, whose files map via config_map to fixed
@@ -308,6 +347,20 @@ def discover_claude_items() -> list[SyncItem]:
     )
 
 
+def discover_antigravity_items() -> list[SyncItem]:
+    """Return all Antigravity CLI sync items available in <repo>/antigravity/.
+
+    Files map 1:1 (symlink) into ~/.gemini/config/; the reserved configs/
+    files are JSON-merged into the targets of ANTIGRAVITY_MERGE_FILE_MAP.
+    """
+    return _discover_tree_items(
+        ANTIGRAVITY_SOURCE_DIR,
+        ANTIGRAVITY_TARGET_DIR,
+        ANTIGRAVITY_MERGE_FILE_MAP,
+        "merge",
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Plugin-directory grouping
 # --------------------------------------------------------------------------- #
@@ -367,7 +420,8 @@ def _iter_display_entries(
 def _expand_item_args(
     args: list[str], items: list[SyncItem]
 ) -> tuple[set[str], set[str]]:
-    """Expand an --opencode= / --claude= selection to per-file item keys.
+    """Expand an --opencode= / --claude= / --antigravity= selection to
+    per-file item keys.
 
     A plugin-directory key (e.g. "opencode/plugins/usage-tracking/") expands
     to all discovered files in that directory; plain file keys pass through
@@ -453,9 +507,17 @@ def make_backup(path: Path) -> Path:
 
 
 def copy_backup(path: Path) -> Path:
-    """Copy an existing file to <path>.bak-<timestamp> (original stays)."""
+    """Copy an existing file to <path>.bak-<timestamp> (original stays).
+
+    The copy is created owner-only and gets the source's mode only after the
+    content is written, so it is never readable more widely than the source.
+    """
     backup = _backup_path(path)
-    shutil.copy2(path, backup)
+    with path.open("rb") as src:
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    shutil.copystat(path, backup)
     return backup
 
 
@@ -466,14 +528,6 @@ def create_symlink(source: Path, target: Path) -> Path:
         target.unlink()
     target.symlink_to(source)
     return target
-
-
-def remove_symlink(target: Path) -> bool:
-    """Remove a symlink at target. Returns True if removed."""
-    if target.is_symlink():
-        target.unlink()
-        return True
-    return False
 
 
 def is_root() -> bool:
@@ -558,7 +612,7 @@ def state_forget_merge(state: dict, item_key: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# JSON merge (claude/configs/ → existing Claude Code config files)
+# JSON merge (claude/ and antigravity/ configs/ → existing config files)
 # --------------------------------------------------------------------------- #
 
 
@@ -571,11 +625,13 @@ class MergeSkipped(Exception):
 
 
 def load_json_object(path: Path) -> dict:
-    """Read a JSON object from path (symlinks followed); {} when missing."""
+    """Read a JSON object from path (symlinks followed); {} when missing or
+    blank (the Antigravity CLI ships a 0-byte mcp_config.json)."""
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text())
+        text = path.read_text()
+        data = json.loads(text) if text.strip() else {}
     except (json.JSONDecodeError, OSError) as exc:
         raise MergeError(f"{path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -585,7 +641,8 @@ def load_json_object(path: Path) -> dict:
 
 def write_json_atomic(path: Path, data: dict) -> Optional[Path]:
     """Write data as JSON to path: follow symlinks, back up an existing file,
-    replace atomically and keep its mode. Returns the backup path, if any."""
+    replace atomically and keep its mode (a new file is owner-only, as merge
+    targets may hold tokens). Returns the backup path, if any."""
     real = path.resolve()
     real.parent.mkdir(parents=True, exist_ok=True)
     backup = None
@@ -593,7 +650,7 @@ def write_json_atomic(path: Path, data: dict) -> Optional[Path]:
         mode = stat.S_IMODE(real.stat().st_mode)
         backup = copy_backup(real)
     else:
-        mode = 0o600 if real.name == CLAUDE_STATE_FILENAME else 0o644
+        mode = 0o600
     fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=f".{real.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as fh:
@@ -922,12 +979,11 @@ def render_items_status(items: list[SyncItem]) -> None:
         )
         table.add_row(gkey, target, managed, f"{mark} {tag}")
     console.print(table)
-    console.print(STATUS_LEGEND)
 
 
-def render_claude_status(items: list[SyncItem], legend: bool = True) -> None:
-    """Print a table of every Claude sync item and its current state."""
-    table = Table(title="Claude sync status", show_lines=False)
+def render_tree_status(title: str, items: list[SyncItem]) -> None:
+    """Print a table of every Claude or Antigravity sync item and its state."""
+    table = Table(title=title, show_lines=False)
     table.add_column("Item", style="bold")
     table.add_column("Target")
     table.add_column("Kind")
@@ -944,8 +1000,6 @@ def render_claude_status(items: list[SyncItem], legend: bool = True) -> None:
         tag = "[blue]*[/blue]" if item.key in tracked_keys else " "
         table.add_row(item.label, _shorten_home(item.target), item.kind, f"{STATUS_MARKS[cls]} {tag}")
     console.print(table)
-    if legend:
-        console.print(STATUS_LEGEND)
 
 
 # --------------------------------------------------------------------------- #
@@ -967,10 +1021,8 @@ def prompt_skills(skills: list[str]) -> list[str]:
     return selected
 
 
-def prompt_items(
-    items: list[SyncItem], title: str = "Select OpenCode items to link:"
-) -> list[SyncItem]:
-    """Step: choose which OpenCode or Claude items to link.
+def prompt_items(items: list[SyncItem], title: str) -> list[SyncItem]:
+    """Step: choose which OpenCode, Claude or Antigravity items to link.
 
     Files inside the same plugin directory (opencode/plugins/<name>/) are
     collapsed into one checkbox; selecting it selects the whole group.
@@ -1140,6 +1192,41 @@ def unlink_merge_item(item_key: str, state: dict) -> str:
     return "reverted"
 
 
+def _nothing_found_detail() -> str:
+    """Where link and status looked when the repo has nothing to sync."""
+    return (
+        f"no skills in {SKILLS_SOURCE_DIR}, no OpenCode items in "
+        f"{OPENCODE_SOURCE_DIR}, no Claude items in {CLAUDE_SOURCE_DIR} and no "
+        f"Antigravity items in {ANTIGRAVITY_SOURCE_DIR}"
+    )
+
+
+def _report_unknown(what: str, unknown: set[str]) -> bool:
+    """Print "Unknown <what>: ..." when unknown is not empty; True if so."""
+    if unknown:
+        console.print(f"[red]Unknown {what}:[/red] {', '.join(sorted(unknown))}")
+    return bool(unknown)
+
+
+def _select_items(
+    name: str, items: list[SyncItem], arg: Optional[list[str]], skip: bool
+) -> Optional[list[SyncItem]]:
+    """Choose the items of one tree to link: none with --skip-<tree>, the keys
+    given with --<tree>=, otherwise an interactive prompt. Returns None (after
+    printing an error) when --<tree>= names unknown items."""
+    if skip:
+        console.print(f"[dim]↷ skipping {name} items (--skip-{name.lower()})[/dim]")
+        return []
+    if arg:
+        expanded, unknown = _expand_item_args(arg, items)
+        if _report_unknown(f"{name} items", unknown):
+            return None
+        return [item for item in items if item.key in expanded]
+    if items:
+        return prompt_items(items, f"Select {name} items to link:")
+    return []
+
+
 def cmd_link(
     skills_arg: Optional[list[str]],
     harness_arg: Optional[list[str]],
@@ -1148,20 +1235,16 @@ def cmd_link(
     skip_opencode: bool,
     claude_arg: Optional[list[str]] = None,
     skip_claude: bool = False,
+    antigravity_arg: Optional[list[str]] = None,
+    skip_antigravity: bool = False,
 ) -> int:
     harnesses = _harnesses()
     skills = discover_repo_skills()
     items = discover_opencode_items()
     claude_items = discover_claude_items()
-    if not skills and not items and not claude_items:
-        console.print(
-            "[red]Nothing found to link[/red] — no skills in "
-            + str(SKILLS_SOURCE_DIR)
-            + ", no OpenCode items in "
-            + str(OPENCODE_SOURCE_DIR)
-            + " and no Claude items in "
-            + str(CLAUDE_SOURCE_DIR)
-        )
+    antigravity_items = discover_antigravity_items()
+    if not skills and not items and not claude_items and not antigravity_items:
+        console.print(f"[red]Nothing found to link[/red] — {_nothing_found_detail()}")
         return 1
 
     # --- Step 1: skills ---
@@ -1169,45 +1252,26 @@ def cmd_link(
     if skip_skills:
         console.print("[dim]↷ skipping skills (--skip-skills)[/dim]")
     elif skills_arg:
-        unknown = set(skills_arg) - set(skills)
-        if unknown:
-            console.print(f"[red]Unknown skills:[/red] {', '.join(unknown)}")
+        if _report_unknown("skills", set(skills_arg) - set(skills)):
             return 1
         chosen_skills = skills_arg
     elif skills:
         chosen_skills = prompt_skills(skills)
 
-    # --- Step 2: OpenCode items ---
-    chosen_items: list[SyncItem] = []
-    if skip_opencode:
-        console.print("[dim]↷ skipping OpenCode items (--skip-opencode)[/dim]")
-    elif opencode_arg:
-        expanded, unknown = _expand_item_args(opencode_arg, items)
-        if unknown:
-            console.print(
-                f"[red]Unknown OpenCode items:[/red] {', '.join(sorted(unknown))}"
-            )
-            return 1
-        chosen_items = [item for item in items if item.key in expanded]
-    elif items:
-        chosen_items = prompt_items(items)
+    # --- Step 2: OpenCode, Claude and Antigravity items ---
+    chosen_items = _select_items("OpenCode", items, opencode_arg, skip_opencode)
+    if chosen_items is None:
+        return 1
+    chosen_claude = _select_items("Claude", claude_items, claude_arg, skip_claude)
+    if chosen_claude is None:
+        return 1
+    chosen_antigravity = _select_items(
+        "Antigravity", antigravity_items, antigravity_arg, skip_antigravity
+    )
+    if chosen_antigravity is None:
+        return 1
 
-    # --- Step 2b: Claude items ---
-    chosen_claude: list[SyncItem] = []
-    if skip_claude:
-        console.print("[dim]↷ skipping Claude items (--skip-claude)[/dim]")
-    elif claude_arg:
-        expanded, unknown = _expand_item_args(claude_arg, claude_items)
-        if unknown:
-            console.print(
-                f"[red]Unknown Claude items:[/red] {', '.join(sorted(unknown))}"
-            )
-            return 1
-        chosen_claude = [item for item in claude_items if item.key in expanded]
-    elif claude_items:
-        chosen_claude = prompt_items(claude_items, "Select Claude items to link:")
-
-    if not chosen_skills and not chosen_items and not chosen_claude:
+    if not (chosen_skills or chosen_items or chosen_claude or chosen_antigravity):
         console.print("[yellow]Nothing selected. Aborting.[/yellow]")
         return 0
 
@@ -1216,9 +1280,7 @@ def cmd_link(
     if chosen_skills:
         detected = detect_harnesses()
         if harness_arg:
-            unknown = set(harness_arg) - set(harnesses)
-            if unknown:
-                console.print(f"[red]Unknown harnesses:[/red] {', '.join(unknown)}")
+            if _report_unknown("harnesses", set(harness_arg) - set(harnesses)):
                 return 1
             chosen_harness_keys = harness_arg
         else:
@@ -1238,6 +1300,7 @@ def cmd_link(
     skipped = 0
     backed_up = 0
     already_ok = 0
+    failed = 0
 
     def link_one(label: str, source: Path, target: Path) -> str:
         """Link a single (source → target) pair, handling conflicts.
@@ -1266,7 +1329,7 @@ def cmd_link(
 
     def report(outcome: str, label: str) -> bool:
         """Update counters and print the result. Returns True if link is in place."""
-        nonlocal created, skipped, backed_up, already_ok
+        nonlocal created, skipped, backed_up, already_ok, failed
         if outcome == "ok":
             already_ok += 1
             console.print(f"[green]✓[/green] {label} (already linked)")
@@ -1275,7 +1338,8 @@ def cmd_link(
             skipped += 1
             console.print(f"[dim]↷ skip {label}[/dim]")
             return False
-        if outcome == "error":
+        if outcome == "error":  # already printed by link_one / merge_item
+            failed += 1
             return False
         if outcome == "backup":
             backed_up += 1
@@ -1308,14 +1372,19 @@ def cmd_link(
         if report(outcome, item.label):
             state_record_item(state, item.key)
 
-    # --- Link / merge Claude items ---
-    for item in chosen_claude:
+    # --- Link / merge Claude and Antigravity items ---
+    for item in chosen_claude + chosen_antigravity:
         if item.kind == "symlink":
             outcome = link_one(item.label, item.source, item.target)
             if report(outcome, item.label):
                 state_record_item(state, item.key)
             continue
-        if item.target.name == CLAUDE_STATE_FILENAME:
+        if item.target == ANTIGRAVITY_SETTINGS_FILE:
+            console.print(
+                f"[yellow]! {item.label} merges into {item.target}, which the "
+                f"Antigravity CLI rewrites. Close all agy sessions first.[/yellow]"
+            )
+        elif item.target.name == CLAUDE_STATE_FILENAME:
             console.print(
                 f"[yellow]! {item.label} merges into {item.target}, which Claude "
                 f"Code rewrites. Close all Claude Code sessions/apps first.[/yellow]"
@@ -1329,9 +1398,9 @@ def cmd_link(
     save_state(state)
     console.print(
         f"\n[bold]Done.[/bold] created={created} already_ok={already_ok} "
-        f"backed_up={backed_up} skipped={skipped}"
+        f"backed_up={backed_up} skipped={skipped} failed={failed}"
     )
-    return 0
+    return 1 if failed else 0
 
 
 def cmd_unlink(
@@ -1339,6 +1408,7 @@ def cmd_unlink(
     harness_arg: Optional[list[str]],
     opencode_arg: Optional[list[str]],
     claude_arg: Optional[list[str]] = None,
+    antigravity_arg: Optional[list[str]] = None,
 ) -> int:
     harnesses = _harnesses()
     state = load_state()
@@ -1350,58 +1420,72 @@ def cmd_unlink(
         console.print("[yellow]Nothing tracked as linked. Nothing to do.[/yellow]")
         return 0
 
-    # Filter by args.
-    if skills_arg or harness_arg:
-        filtered = []
-        for skill, key in linked:
-            if skills_arg and skill not in skills_arg:
-                continue
-            if harness_arg and key not in harness_arg:
-                continue
-            filtered.append((skill, key))
-        linked = filtered
-    if opencode_arg:
-        # Expand plugin-directory keys to their discovered files. Per-file
-        # keys keep working unchanged, including keys that are tracked but no
-        # longer discovered (stale state); anything else is unknown → error.
-        items = discover_opencode_items()
-        expanded, unknown = _expand_item_args(opencode_arg, items)
-        stale_known = {k for k in linked_items if k in set(opencode_arg)}
-        unknown -= stale_known
-        expanded |= stale_known
-        if unknown:
-            console.print(
-                f"[red]Unknown OpenCode items:[/red] {', '.join(sorted(unknown))}"
-            )
+    # Without filters everything tracked is unlinked. With any filter, only
+    # the categories whose own flag is given are touched (skill links via
+    # --skills/--harnesses, items via --opencode/--claude/--antigravity).
+    if skills_arg or harness_arg or opencode_arg or claude_arg or antigravity_arg:
+        # A skill is known when it is in the repo or still tracked (stale).
+        known_skills = set(discover_repo_skills()) | {skill for skill, _ in linked}
+        if _report_unknown("skills", set(skills_arg or ()) - known_skills):
             return 1
-        linked_items = [
-            k for k in linked_items if not k.startswith("opencode/") or k in expanded
-        ]
-    if claude_arg:
-        # Same, for Claude items (symlinks and merges).
-        expanded, unknown = _expand_item_args(claude_arg, discover_claude_items())
-        stale_known = {k for k in linked_items + merged_keys if k in set(claude_arg)}
-        unknown -= stale_known
-        expanded |= stale_known
-        if unknown:
-            console.print(
-                f"[red]Unknown Claude items:[/red] {', '.join(sorted(unknown))}"
-            )
+        if _report_unknown("harnesses", set(harness_arg or ()) - set(harnesses)):
             return 1
-        linked_items = [
-            k for k in linked_items if not k.startswith("claude/") or k in expanded
-        ]
-        merged_keys = [k for k in merged_keys if k in expanded]
-    elif skills_arg or harness_arg or opencode_arg:
-        # Claude items edit personal files: only touch them when asked to.
-        linked_items = [k for k in linked_items if not k.startswith("claude/")]
-        merged_keys = []
+        if skills_arg or harness_arg:
+            linked = [
+                (skill, key)
+                for skill, key in linked
+                if (not skills_arg or skill in skills_arg)
+                and (not harness_arg or key in harness_arg)
+            ]
+        else:
+            linked = []
+        tracked = set(linked_items) | set(merged_keys)
+        for root, name, arg, discover in (
+            ("opencode", "OpenCode", opencode_arg, discover_opencode_items),
+            ("claude", "Claude", claude_arg, discover_claude_items),
+            ("antigravity", "Antigravity", antigravity_arg, discover_antigravity_items),
+        ):
+            prefix = f"{root}/"
+            selected: set[str] = set()
+            if arg:
+                # Plugin-directory keys expand to their discovered files.
+                # Per-file keys work too, including keys of this tree that are
+                # tracked but no longer discovered (stale state); anything
+                # else is an error.
+                selected, unknown = _expand_item_args(arg, discover())
+                stale_known = {k for k in unknown & tracked if k.startswith(prefix)}
+                unknown -= stale_known
+                selected |= stale_known
+                if _report_unknown(f"{name} items", unknown):
+                    return 1
+            linked_items = [
+                k for k in linked_items if not k.startswith(prefix) or k in selected
+            ]
+            merged_keys = [
+                k for k in merged_keys if not k.startswith(prefix) or k in selected
+            ]
 
     if not linked and not linked_items and not merged_keys:
         console.print("[yellow]No matching tracked links to unlink.[/yellow]")
         return 0
 
     removed = 0
+    failed = 0
+
+    def remove_symlink_at(label: str, target: Path) -> bool:
+        """Remove one tracked symlink. On failure (e.g. a managed /etc target
+        without root) report it and return False, so it stays tracked."""
+        nonlocal removed, failed
+        try:
+            target.unlink()
+        except OSError as exc:
+            failed += 1
+            console.print(f"[red]✗ {label}: {exc}[/red]")
+            return False
+        removed += 1
+        console.print(f"[green]✓ unlinked {label}[/green]")
+        return True
+
     for skill, key in linked:
         harness = harnesses.get(key)
         if not harness:
@@ -1409,9 +1493,8 @@ def cmd_unlink(
         target = expected_target(skill, harness)
         cls = classify_target(target, SKILLS_SOURCE_DIR / skill)
         if cls in ("symlink_ok", "symlink_broken", "symlink_other"):
-            target.unlink()
-            removed += 1
-            console.print(f"[green]✓ unlinked {skill} from {key}[/green]")
+            if not remove_symlink_at(f"{skill} from {key}", target):
+                continue
         else:
             console.print(f"[dim]↷ {skill} in {key} is {cls}, leaving as-is[/dim]")
         state_forget(state, skill, key)
@@ -1423,20 +1506,22 @@ def cmd_unlink(
             state_forget_item(state, item_key)
             continue
         if target.is_symlink():
-            target.unlink()
-            removed += 1
-            console.print(f"[green]✓ unlinked {item_key}[/green]")
+            if not remove_symlink_at(item_key, target):
+                continue
         else:
             console.print(f"[dim]↷ {item_key} is not a symlink, leaving as-is[/dim]")
         state_forget_item(state, item_key)
 
     for item_key in merged_keys:
-        if unlink_merge_item(item_key, state) == "reverted":
+        outcome = unlink_merge_item(item_key, state)
+        if outcome == "reverted":
             removed += 1
+        elif outcome == "error":
+            failed += 1
 
     save_state(state)
-    console.print(f"\n[bold]Done.[/bold] removed={removed}")
-    return 0
+    console.print(f"\n[bold]Done.[/bold] removed={removed} failed={failed}")
+    return 1 if failed else 0
 
 
 def cmd_list() -> int:
@@ -1475,11 +1560,14 @@ def cmd_list() -> int:
             target = f"{_shorten_home(_plugin_group_target(gkey))}/"
             console.print(f"  - {gkey} → {target} ({len(members)} files)")
 
-    claude_items = discover_claude_items()
-    console.print(f"\n[bold]Claude items in repo ({len(claude_items)}):[/bold]")
-    for item in claude_items:
-        kind = "  [cyan]JSON merge[/cyan]" if item.kind == "merge" else ""
-        console.print(f"  - {item.label} → {_shorten_home(item.target)}{kind}")
+    for name, tree_items in (
+        ("Claude", discover_claude_items()),
+        ("Antigravity", discover_antigravity_items()),
+    ):
+        console.print(f"\n[bold]{name} items in repo ({len(tree_items)}):[/bold]")
+        for item in tree_items:
+            kind = "  [cyan]JSON merge[/cyan]" if item.kind == "merge" else ""
+            console.print(f"  - {item.label} → {_shorten_home(item.target)}{kind}")
     return 0
 
 
@@ -1488,24 +1576,19 @@ def cmd_status() -> int:
     skills = discover_repo_skills()
     items = discover_opencode_items()
     claude_items = discover_claude_items()
-    if not skills and not items and not claude_items:
-        console.print(
-            "[red]Nothing found[/red] — no skills in "
-            + str(SKILLS_SOURCE_DIR)
-            + ", no OpenCode items in "
-            + str(OPENCODE_SOURCE_DIR)
-            + " and no Claude items in "
-            + str(CLAUDE_SOURCE_DIR)
-        )
+    antigravity_items = discover_antigravity_items()
+    if not skills and not items and not claude_items and not antigravity_items:
+        console.print(f"[red]Nothing found[/red] — {_nothing_found_detail()}")
         return 1
     if skills:
         render_status(skills, harnesses)
     if items:
         render_items_status(items)
     if claude_items:
-        render_claude_status(claude_items, legend=not items)
-    elif skills and not items:
-        console.print(STATUS_LEGEND)
+        render_tree_status("Claude sync status", claude_items)
+    if antigravity_items:
+        render_tree_status("Antigravity sync status", antigravity_items)
+    console.print(STATUS_LEGEND)
     return 0
 
 
@@ -1526,8 +1609,9 @@ def build_parser():
 
     p = argparse.ArgumentParser(
         prog="link.py",
-        description="Symlink AI skills, OpenCode and Claude Code config from this "
-        "repo into global directories (and JSON-merge Claude Code settings).",
+        description="Symlink AI skills and OpenCode, Claude Code and Antigravity CLI "
+        "config from this repo into global directories (and JSON-merge Claude Code "
+        "and Antigravity CLI settings).",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -1538,7 +1622,9 @@ def build_parser():
     p_list.set_defaults(func=lambda a: cmd_list())
 
     p_link = sub.add_parser(
-        "link", help="Create symlinks for skills, OpenCode and Claude items."
+        "link",
+        help="Create symlinks for skills and OpenCode, Claude and Antigravity "
+        "items (and JSON-merge config files).",
     )
     p_link.add_argument(
         "--skills",
@@ -1557,19 +1643,28 @@ def build_parser():
         help="Comma-separated Claude item keys (default: interactive prompt).",
     )
     p_link.add_argument(
+        "--antigravity",
+        help="Comma-separated Antigravity item keys (default: interactive prompt).",
+    )
+    p_link.add_argument(
         "--skip-skills",
         action="store_true",
-        help="Do not link any skills (OpenCode items only).",
+        help="Do not link any skills.",
     )
     p_link.add_argument(
         "--skip-opencode",
         action="store_true",
-        help="Do not link any OpenCode items (skills only).",
+        help="Do not link any OpenCode items.",
     )
     p_link.add_argument(
         "--skip-claude",
         action="store_true",
         help="Do not link or merge any Claude items.",
+    )
+    p_link.add_argument(
+        "--skip-antigravity",
+        action="store_true",
+        help="Do not link or merge any Antigravity items.",
     )
     p_link.set_defaults(
         func=lambda a: cmd_link(
@@ -1580,6 +1675,8 @@ def build_parser():
             a.skip_opencode,
             _parse_csv(a.claude),
             a.skip_claude,
+            _parse_csv(a.antigravity),
+            a.skip_antigravity,
         )
     )
 
@@ -1602,12 +1699,18 @@ def build_parser():
         "--claude",
         help="Comma-separated Claude item keys to unlink (symlinks) or revert (merges).",
     )
+    p_unlink.add_argument(
+        "--antigravity",
+        help="Comma-separated Antigravity item keys to unlink (symlinks) or "
+        "revert (merges).",
+    )
     p_unlink.set_defaults(
         func=lambda a: cmd_unlink(
             _parse_csv(a.skills),
             _parse_csv(a.harnesses),
             _parse_csv(a.opencode),
             _parse_csv(a.claude),
+            _parse_csv(a.antigravity),
         )
     )
 

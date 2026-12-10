@@ -8,7 +8,7 @@
 
 ## Installatie
 
-Het script `scripts/link.py` symlinkt de skills uit `skills/` naar de globale skills-mappen van de ondersteunde agent harnesses. Daarnaast synchroniseert het de OpenCode- en Claude Code-configuratie (zie de secties hieronder). Omdat het symlinks zijn, blijft deze repo het enige source of truth — een wijziging aan een skill is direct zichtbaar in elke gelinkte harness.
+Het script `scripts/link.py` symlinkt de skills uit `skills/` naar de globale skills-mappen van de ondersteunde agent harnesses. Daarnaast synchroniseert het de OpenCode-, Claude Code- en Antigravity CLI-configuratie (zie de secties hieronder). Omdat het symlinks zijn, blijft deze repo het enige source of truth — een wijziging aan een skill is direct zichtbaar in elke gelinkte harness.
 
 ### Ondersteunde harnesses
 
@@ -23,9 +23,9 @@ Het script `scripts/link.py` symlinkt de skills uit `skills/` naar de globale sk
 | Gemini CLI             | `~/.gemini/skills/`                      | ✅                        |
 | Claude Code            | `~/.claude/skills/`                      | ❌                        |
 | Windsurf (Cascade)     | `~/.codeium/windsurf/skills/`            | ❌                        |
-| Google Antigravity     | `~/.gemini/config/skills/`               | ❌                        |
+| Google Antigravity     | `~/.gemini/config/skills/`               | CLI ≥ 1.5.16: ✅, App: ❌ |
 
-Eén symlink naar `~/.agents/skills/` dekt zes harnesses; Claude Code, Windsurf en Antigravity hebben een eigen symlink nodig. Claude Code leest niet `~/.agents/skills/`: neem daarom `claude` op in `--harnesses=` (bijv. `--harnesses=agents,claude`).
+Eén symlink naar `~/.agents/skills/` dekt zes harnesses plus de Antigravity CLI (sinds 1.5.16); Claude Code, Windsurf en de Antigravity App hebben een eigen symlink nodig. Claude Code leest niet `~/.agents/skills/`: neem daarom `claude` op in `--harnesses=` (bijv. `--harnesses=agents,claude`).
 
 ### Vereisten
 
@@ -40,28 +40,29 @@ Eén symlink naar `~/.agents/skills/` dekt zes harnesses; Claude Code, Windsurf 
 uv run scripts/link.py status
 ```
 
-**Interactief linken** — kies welke skills, OpenCode-items en Claude-items, en welke harnesses (alleen relevant voor skills). Het script detecteert aanwezige harnesses automatisch en pre-selecteert ze. Bestaande echte bestanden in de doelmap worden interactief afgehandeld (backup / overschrijven / skip):
+**Interactief linken** — kies welke skills, OpenCode-items, Claude-items en Antigravity-items, en welke harnesses (alleen relevant voor skills). Het script detecteert aanwezige harnesses automatisch en pre-selecteert ze. Bestaande echte bestanden in de doelmap worden interactief afgehandeld (backup / overschrijven / skip):
 
 ```bash
 uv run scripts/link.py link
 ```
 
-**Non-interactive linken** — voor scripting of CI:
+**Non-interactive linken** — voor scripting of CI. Mislukt een symlink of merge, dan gaat `link` door met de rest en eindigt het met exitcode 1 (`failed=N` in de samenvatting); overgeslagen items tellen niet als fout:
 
 ```bash
 uv run scripts/link.py link --skills=excel-spreadsheets,writing-skills --harnesses=agents,claude
 uv run scripts/link.py link --skip-skills --opencode=opencode/agents/code-reviewer.md,opencode/configs/tdvg-standards.json
 ```
 
-Met `--skip-skills`, `--skip-opencode` of `--skip-claude` beperk je een run tot één categorie. `--claude=` neemt Claude-items op via hun item-key (zie de sectie Claude Code-configuratie).
+Met `--skip-skills`, `--skip-opencode`, `--skip-claude` of `--skip-antigravity` beperk je een run tot één categorie. `--claude=` en `--antigravity=` nemen Claude- en Antigravity-items op via hun item-key (zie de secties Claude Code- en Antigravity CLI-configuratie).
 
-**Unlinken** — verwijdert eerder aangemaakte symlinks (geen echte bestanden) en draait eerder gemergede Claude-configuratie terug:
+**Unlinken** — verwijdert eerder aangemaakte symlinks (geen echte bestanden) en draait eerder gemergede Claude- en Antigravity-configuratie terug. Zonder filters ruimt `unlink` alles op wat getrackt is; met filters raakt het alleen de categorieën waarvan je de vlag meegeeft (`--skills`/`--harnesses`, `--opencode`, `--claude`, `--antigravity`). Onbekende waarden geven een foutmelding en veranderen niets. Lukt het verwijderen van een item niet, dan blijft het getrackt, gaat `unlink` door met de rest en eindigt met exitcode 1 (`removed=N failed=M`):
 
 ```bash
 uv run scripts/link.py unlink
 uv run scripts/link.py unlink --skills=excel-spreadsheets --harnesses=agents
 uv run scripts/link.py unlink --opencode=opencode/configs/tdvg-required.json
 uv run scripts/link.py unlink --claude=claude/CLAUDE.md
+uv run scripts/link.py unlink --antigravity=antigravity/AGENTS.md
 ```
 
 **Overzicht van harnesses en skills in de repo:**
@@ -80,18 +81,18 @@ uv run scripts/link.py list
 | `✗`     | Broken symlink                          |
 | `D`     | Echte map (wordt interactief afgehandeld) |
 | `F`     | Echt bestand (wordt interactief afgehandeld) |
-| `~`     | Gedeeltelijk gemerged of conflicterend (alleen Claude-merge-items) |
+| `~`     | Gedeeltelijk gemerged of conflicterend (alleen merge-items van Claude en Antigravity) |
 | `*`     | Trackt in `.link-state.json`           |
 
-De aparte tabel **Claude sync status** toont per Claude-item het type (`symlink` of `merge`).
+De aparte tabellen **Claude sync status** en **Antigravity sync status** tonen per item het type (`symlink` of `merge`).
 
 ### Wat doet het script?
 
-1. Ontdekt alle skills in `skills/` (elke map met een `SKILL.md`), alle OpenCode-items in `opencode/` en alle Claude Code-items in `claude/` (zie hieronder).
+1. Ontdekt alle skills in `skills/` (elke map met een `SKILL.md`), alle OpenCode-items in `opencode/`, alle Claude Code-items in `claude/` en alle Antigravity-items in `antigravity/` (zie hieronder).
 2. Detecteert geïnstalleerde harnesses op basis van hun config-mappen.
-3. Per geselecteerde skill × harness en per OpenCode-item: controleert de doel-locatie.
+3. Per geselecteerde skill × harness en per OpenCode-, Claude- en Antigravity-item: controleert de doel-locatie.
 4. Bij een conflict (echte map/bestand, of een bestaande waarde die afwijkt bij een merge) vraagt het interactief om backup, overschrijven of skip — backups krijgen de suffix `.bak-<timestamp>`.
-5. Maakt de symlink aan (of voert bij `claude/configs/` een JSON-merge uit) en houdt dat bij in `scripts/.link-state.json`.
+5. Maakt de symlink aan (of voert bij `claude/configs/` en `antigravity/configs/` een JSON-merge uit) en houdt dat bij in `scripts/.link-state.json`.
 6. Items met een managed target (`/etc/opencode/`) vereisen root; zonder root worden ze netjes overgeslagen met een waarschuwing.
 
 ## OpenCode-configuratie
@@ -187,7 +188,7 @@ Naast OpenCode ondersteunt de repo ook Claude Code; beide blijven naast elkaar w
 
 Objecten worden deep-merged, arrays worden samengevoegd (unie) en ontbrekende keys worden toegevoegd. Wijkt een bestaande waarde af, dan vraagt `link.py` interactief: behouden, overschrijven of overslaan. Kies bij een conflict **behouden** om je eigen waarde te houden; andere persoonlijke keys blijven onaangeroerd.
 
-Vóór elke schrijfactie komt er een backup `.bak-<timestamp>`. Het schrijven is atomisch en de bestandsmodus blijft behouden. `scripts/.link-state.json` (v3) registreert precies wat is toegevoegd of overschreven. `unlink` herstelt alleen dat: overschreven waarden worden teruggezet, en waarden die je sindsdien zelf hebt gewijzigd blijven staan.
+Vóór elke schrijfactie komt er een backup `.bak-<timestamp>`. Het schrijven is atomisch en de bestandsmodus blijft behouden; een nieuw doelbestand krijgt 0600. `scripts/.link-state.json` (v3) registreert precies wat is toegevoegd of overschreven. `unlink` herstelt alleen dat: overschreven waarden worden teruggezet, en waarden die je sindsdien zelf hebt gewijzigd blijven staan.
 
 ### Gebruik
 
@@ -212,5 +213,44 @@ Claude Code leest alleen `~/.claude/skills/`. Link skills daarom met `--harnesse
 - Er zijn geen primary agents. De orchestrator is nog niet geporteerd (vervolg: output style); het hoofdgesprek fungeert als coordinator.
 
 > ⚠️ **Herstart na linken** — Claude Code leest `CLAUDE.md`, agents en settings alleen bij sessiestart. Start na het linken een nieuwe sessie. Skills worden wel direct opgepakt.
+
+## Antigravity CLI-configuratie
+
+Naast OpenCode en Claude Code ondersteunt de repo de Antigravity CLI (`agy`); alle drie blijven naast elkaar werken. De map `antigravity/` wordt gesynchroniseerd naar `~/.gemini/config/` en `~/.gemini/antigravity-cli/settings.json`:
+
+| Repo | Doel | Sync-mechanisme |
+| ---- | ---- | --------------- |
+| `antigravity/AGENTS.md` | `~/.gemini/config/AGENTS.md` | Symlink. Globale regels, altijd actief: dezelfde inhoud als `claude/CLAUDE.md`, maar met Antigravity-toolnamen (`ask_question`, `invoke_subagent`, skills activeren). **Houd beide bestanden synchroon.** |
+| `antigravity/agents/*.md` (`orchestrator`, `implementer`, `code-reviewer`, `security-reviewer`, `tdd-expert`, `ui-reviewer`, `simple-code-checker`) | `~/.gemini/config/agents/` | Symlink per bestand. |
+| `antigravity/configs/tdvg-settings.json` | `~/.gemini/antigravity-cli/settings.json` | **JSON-merge**, geen symlink: de CLI herschrijft dit bestand zelf. `permissions.deny`: `read_file(.env.keys)`, shell-commando's met `.env.keys` als 2e t/m 5e woord, en force-push (`git push` met `--force*` of een `-f`-vlag als 3e t/m 6e woord, ook gecombineerd zoals `-fu`). |
+| `antigravity/configs/tdvg-mcp.json` | `~/.gemini/config/mcp_config.json` | **JSON-merge**: context7 en deepwiki (Streamable HTTP via `url`). Een leeg bestand telt als leeg object. |
+
+De merge-regels, backups en het terugdraaien zijn gelijk aan die van Claude Code (zie [Merge-regels](#merge-regels)). Persoonlijke keuzes zoals `agentMode`, `toolPermission`, de sandbox en het model blijven buiten de TDVG-laag.
+
+> ⚠️ **Sluit eerst alle `agy`-sessies** — de CLI normaliseert `settings.json` bij elke start en schrijft het bestand opnieuw weg bij elke instellingswijziging. Een sessie die al draaide kan de gemergede regels anders overschrijven.
+
+### Gebruik
+
+```bash
+uv run scripts/link.py link --skip-skills --skip-opencode --skip-claude --antigravity=antigravity/AGENTS.md,antigravity/agents/implementer.md
+uv run scripts/link.py link --skip-skills --skip-opencode --skip-claude --antigravity=antigravity/configs/tdvg-settings.json,antigravity/configs/tdvg-mcp.json
+uv run scripts/link.py link --skills=writing-simple-code --harnesses=antigravity --skip-opencode --skip-claude --skip-antigravity
+uv run scripts/link.py unlink --antigravity=antigravity/AGENTS.md
+```
+
+`--antigravity=` accepteert repo-relatieve item-keys (CSV); `--skip-antigravity` slaat de hele categorie over. De CLI leest sinds 1.5.16 ook `~/.agents/skills/`, dus `--harnesses=agents` is genoeg; `--harnesses=antigravity` (naar `~/.gemini/config/skills/`) is nodig voor de Antigravity App en wint bij een naamconflict. Controleer na het linken met `agy agents` (of `/agents` in de TUI) welke agents geladen zijn.
+
+### Agents ten opzichte van OpenCode en Claude Code
+
+- **Rollen zoals in OpenCode**: `orchestrator` is alleen hoofdagent (`mainAgent: true`, kies hem via `/agents` of `agy --agent orchestrator`), `implementer` is alleen subagent en de vijf specialisten zijn beide. Zonder gekozen agent is het hoofdgesprek de coordinator, net als in Claude Code.
+- **Modellen**: Antigravity kent per agent alleen `inherit`, `flash` of `pro` en geen `effort` of `temperature`. `code-reviewer`, `security-reviewer` en `simple-code-checker` draaien op `pro`, `tdd-expert` en `ui-reviewer` op `flash`, `implementer` en `orchestrator` op `inherit`.
+- **Tools**: elke agent heeft een expliciete `tools`-lijst (zonder lijst krijgt een agent alleen een kleine read-only set). Een onbekende toolnaam laat de agent niet starten (`call_mcp_tool` bijvoorbeeld staat niet in het register, ondanks de hooks-docs). MCP-servers uit `mcp_config.json` krijgt elke agent los van de `tools`-lijst (live getest: de `implementer` ziet context7 en deepwiki). `implementer` mist `invoke_subagent` en `ask_question`, `simple-code-checker` mist `invoke_subagent`; de specialisten gebruiken `ask_question` alleen bij direct werk.
+- **Skills**: het `skills`-frontmatterveld laadt geen inhoud vooraf (getest met `agy` 1.5.27). Agents activeren daarom als eerste actie hun rolskill en `writing-simple-code` (ze lezen de `SKILL.md`); er is geen volledige leesgate zoals in OpenCode.
+- **Schrijfrechten**: Antigravity kent geen padrechten per agent en hooks weten niet welke agent een tool aanroept. Dat reviewers en de orchestrator alleen hun rapport in `.agents/runs/` schrijven, is een promptregel.
+- **Permissieregels matchen per woord**: op POSIX-shells knipt agy een `command(regex:...)`-regel op spaties en matcht elk deel als volledige regex tegen het overeenkomstige woord van het commando (als prefix). Een groep met een spatie erin maakt de regel ongeldig, en `.*` dekt precies één woord. Daarom staat er per woordpositie een regel (live getest met `agy` 1.5.28). Gekoppelde commando's (`&&`, `;`) splitst agy zelf.
+- **Grenzen**: de deny-regels vangen direct en per ongeluk gebruik, geen kwaadwillende omwegen (`cat .env.k*`, variabelen, meerregelige argumenten, een vlag voorbij het 6e woord, `git -C dir push -f`, `/usr/bin/git push -f`, `bash -c 'git push -f'`, `xargs`/`command git push -f`, `+refspec`, `--mirror`). De Claude Code-regels hebben vergelijkbare gaten. `read_file`-regels kennen geen globs: `read_file(.env.keys)` dekt alleen de root van de workspace. Gebruik agy ≥ 1.5.22: in oudere versies brak deze relatieve regel de terminal-sandbox.
+- `commandExecutionPolicy` is niet gezet: agents gebruiken de standaard (`sandbox`) en erven de sandbox-instellingen van de sessie.
+
+> ⚠️ **Nieuwe sessie na linken** — start na het linken een nieuwe `agy`-sessie zodat regels, agents, permissies en MCP-servers opnieuw geladen worden. Skills herlaad je in een lopende sessie met `/skills reload`.
 
 De usage-tracking plugin is alleen voor OpenCode.

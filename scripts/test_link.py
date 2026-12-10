@@ -39,9 +39,13 @@ class LinkTestCase(unittest.TestCase):
         self.managed = self.tmp / "etc-opencode"
         oc_target = self.home / ".config" / "opencode"
         cl_target = self.home / ".claude"
+        ag_target = self.home / ".gemini" / "config"
+        ag_settings = self.home / ".gemini" / "antigravity-cli" / "settings.json"
         overrides = {
             "REPO_ROOT": self.repo,
             "HOME": self.home,
+            "SKILLS_SOURCE_DIR": self.repo / "skills",
+            "AGENTS_GLOBAL": self.home / ".agents" / "skills",
             "STATE_FILE": self.repo / "scripts" / ".link-state.json",
             "OPENCODE_SOURCE_DIR": self.repo / "opencode",
             "OPENCODE_TARGET_DIR": oc_target,
@@ -55,6 +59,13 @@ class LinkTestCase(unittest.TestCase):
             "MERGE_FILE_MAP": {
                 "tdvg-settings.json": cl_target / "settings.json",
                 "tdvg-mcp.json": self.home / ".claude.json",
+            },
+            "ANTIGRAVITY_SOURCE_DIR": self.repo / "antigravity",
+            "ANTIGRAVITY_TARGET_DIR": ag_target,
+            "ANTIGRAVITY_SETTINGS_FILE": ag_settings,
+            "ANTIGRAVITY_MERGE_FILE_MAP": {
+                "tdvg-settings.json": ag_settings,
+                "tdvg-mcp.json": ag_target / "mcp_config.json",
             },
             "console": Console(file=io.StringIO(), width=200),
         }
@@ -79,6 +90,22 @@ class LinkTestCase(unittest.TestCase):
 
     def output(self) -> str:
         return link.console.file.getvalue()
+
+    def clear_output(self) -> None:
+        link.console.file.seek(0)
+        link.console.file.truncate()
+
+    def flat_output(self) -> str:
+        """The output with whitespace collapsed (rich wraps long lines)."""
+        return " ".join(self.output().split())
+
+    def table_row(self, label: str) -> list[str]:
+        """The cells of the table row whose first cell is label."""
+        for line in self.output().splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("│").split("│")]
+            if cells[0] == label:
+                return cells
+        self.fail(f"no table row for {label}")
 
 
 class DiscoveryTests(LinkTestCase):
@@ -149,6 +176,115 @@ class DiscoveryTests(LinkTestCase):
         self.write("opencode/configs/tdvg-required.json", "{}")
         (item,) = link.discover_opencode_items()
         self.assertTrue(item.managed)
+
+    def test_antigravity_files_map_one_to_one_into_gemini_config(self):
+        self.write("antigravity/AGENTS.md")
+        self.write("antigravity/agents/implementer.md")
+        self.write("antigravity/hooks/test_guard.py")
+        items = {i.key: i for i in link.discover_antigravity_items()}
+        self.assertEqual(
+            set(items), {"antigravity/AGENTS.md", "antigravity/agents/implementer.md"}
+        )
+        config = self.home / ".gemini" / "config"
+        self.assertEqual(items["antigravity/AGENTS.md"].target, config / "AGENTS.md")
+        agent = items["antigravity/agents/implementer.md"]
+        self.assertEqual(agent.target, config / "agents" / "implementer.md")
+        self.assertEqual(agent.kind, "symlink")
+        self.assertEqual(agent.label, "antigravity/agents/implementer.md")
+
+    def test_antigravity_configs_are_merge_items_with_their_own_targets(self):
+        for tree in ("claude", "antigravity"):
+            self.write(f"{tree}/configs/tdvg-settings.json", "{}")
+            self.write(f"{tree}/configs/tdvg-mcp.json", "{}")
+        self.write("antigravity/configs/unmapped.json", "{}")
+        items = {i.key: i for i in link.discover_antigravity_items()}
+        self.assertEqual(
+            set(items),
+            {
+                "antigravity/configs/tdvg-settings.json",
+                "antigravity/configs/tdvg-mcp.json",
+            },
+        )
+        settings = items["antigravity/configs/tdvg-settings.json"]
+        self.assertEqual(settings.kind, "merge")
+        self.assertEqual(
+            settings.target, self.home / ".gemini" / "antigravity-cli" / "settings.json"
+        )
+        self.assertEqual(
+            items["antigravity/configs/tdvg-mcp.json"].target,
+            self.home / ".gemini" / "config" / "mcp_config.json",
+        )
+        claude = {i.key: i.target for i in link.discover_claude_items()}
+        self.assertEqual(
+            claude["claude/configs/tdvg-settings.json"],
+            self.home / ".claude" / "settings.json",
+        )
+
+    def test_antigravity_discovery_without_source_dir_is_empty(self):
+        self.assertEqual(link.discover_antigravity_items(), [])
+
+
+class ItemTargetForKeyTests(LinkTestCase):
+    def test_antigravity_keys_resolve_without_repo_files(self):
+        gemini = self.home / ".gemini"
+        expected = {
+            "antigravity/AGENTS.md": gemini / "config" / "AGENTS.md",
+            "antigravity/agents/implementer.md": gemini
+            / "config"
+            / "agents"
+            / "implementer.md",
+            "antigravity/configs/tdvg-settings.json": gemini
+            / "antigravity-cli"
+            / "settings.json",
+            "antigravity/configs/tdvg-mcp.json": gemini / "config" / "mcp_config.json",
+            "antigravity/configs/unmapped.json": None,
+            "antigravity": None,
+        }
+        for key, target in expected.items():
+            self.assertEqual(link._item_target_for_key(key), target, key)
+
+    def test_claude_and_opencode_keys_are_unchanged(self):
+        self.assertEqual(
+            link._item_target_for_key("claude/configs/tdvg-settings.json"),
+            self.home / ".claude" / "settings.json",
+        )
+        self.assertEqual(
+            link._item_target_for_key("opencode/agents/a.md"),
+            self.home / ".config" / "opencode" / "agents" / "a.md",
+        )
+        self.assertIsNone(link._item_target_for_key("other/a.md"))
+
+
+class ProductionTargetTests(unittest.TestCase):
+    """The real targets relative to HOME and the real repo config files
+    (constants and read-only repo files; never HOME)."""
+
+    def test_repo_config_files_match_their_merge_maps(self):
+        for tree, merge_map in (
+            ("antigravity", link.ANTIGRAVITY_MERGE_FILE_MAP),
+            ("claude", link.MERGE_FILE_MAP),
+        ):
+            configs = link.REPO_ROOT / tree / "configs"
+            with self.subTest(tree=tree):
+                self.assertEqual(
+                    sorted(path.name for path in configs.iterdir()), sorted(merge_map)
+                )
+                for name in merge_map:
+                    self.assertIsInstance(
+                        json.loads((configs / name).read_text()), dict
+                    )
+
+    def test_antigravity_targets(self):
+        gemini = link.HOME / ".gemini"
+        self.assertEqual(link.ANTIGRAVITY_SOURCE_DIR, link.REPO_ROOT / "antigravity")
+        self.assertEqual(link.ANTIGRAVITY_TARGET_DIR, gemini / "config")
+        self.assertEqual(
+            link.ANTIGRAVITY_MERGE_FILE_MAP,
+            {
+                "tdvg-settings.json": gemini / "antigravity-cli" / "settings.json",
+                "tdvg-mcp.json": gemini / "config" / "mcp_config.json",
+            },
+        )
 
 
 SETTINGS = {
@@ -262,6 +398,43 @@ class MergeItemTests(LinkTestCase):
         link.merge_item(item, self.fresh_state())
         self.assertEqual(os.stat(item.target).st_mode & 0o777, 0o600)
 
+    def test_every_new_merge_target_gets_mode_0600(self):
+        self.write_json(self.repo / "antigravity/configs/tdvg-mcp.json", MCP)
+        items = [self.make_item(), *link.discover_antigravity_items()]
+        for item in items:
+            self.assertEqual(link.merge_item(item, self.fresh_state()), "created")
+            self.assertEqual(os.stat(item.target).st_mode & 0o777, 0o600, item.key)
+
+    def test_existing_target_keeps_its_wider_mode(self):
+        item = self.make_item()
+        self.write_json(item.target, {"x": 1})
+        os.chmod(item.target, 0o644)
+        link.merge_item(item, self.fresh_state())
+        self.assertEqual(os.stat(item.target).st_mode & 0o777, 0o644)
+
+    def test_backup_ends_with_the_source_mode(self):
+        item = self.make_item()
+        for mode in (0o600, 0o644):
+            self.write_json(item.target, {"x": mode})
+            os.chmod(item.target, mode)
+            link.merge_item(item, self.fresh_state())
+            (backup,) = self.backups(item.target)
+            self.assertEqual(self.read_json(backup), {"x": mode})
+            self.assertEqual(os.stat(backup).st_mode & 0o777, mode)
+            backup.unlink()
+
+    def test_backup_is_owner_only_before_the_mode_is_copied(self):
+        old_umask = os.umask(0o022)
+        self.addCleanup(os.umask, old_umask)
+        item = self.make_item()
+        self.write_json(item.target, {"secret": "token"})
+        os.chmod(item.target, 0o600)
+        with mock.patch.object(link.shutil, "copystat"):  # freeze the moment before
+            link.merge_item(item, self.fresh_state())
+        (backup,) = self.backups(item.target)
+        self.assertEqual(self.read_json(backup), {"secret": "token"})
+        self.assertEqual(os.stat(backup).st_mode & 0o077, 0)
+
     def test_existing_file_keeps_foreign_keys_mode_and_gets_backup(self):
         item = self.make_item()
         original = {"hooks": {"Stop": ["keep me"]}, "permissions": {"ask": ["mine"]}}
@@ -297,6 +470,19 @@ class MergeItemTests(LinkTestCase):
         self.assertEqual(item.target.read_text(), "{ not json")
         self.assertEqual(self.backups(item.target), [])
         self.assertEqual(state["merged"], {})
+
+    def test_empty_or_blank_target_counts_as_empty_object(self):
+        for content in ("", " \n\t"):
+            item = self.make_item()
+            item.target.parent.mkdir(parents=True, exist_ok=True)
+            item.target.write_text(content)
+            self.assertEqual(
+                link.merge_item(item, self.fresh_state()), "created", repr(content)
+            )
+            self.assertEqual(
+                self.read_json(item.target)["permissions"]["ask"], ["Bash(rm *)"]
+            )
+            item.target.unlink()
 
     def test_non_object_target_is_refused(self):
         item = self.make_item()
@@ -455,7 +641,7 @@ class UnlinkMergeTests(LinkTestCase):
     def test_unlink_invalid_json_keeps_state_and_file(self):
         self.link_merge()
         self.item.target.write_text("{ broken")
-        self.unlink()
+        self.assertEqual(self.unlink(), 1)
         self.assertEqual(self.item.target.read_text(), "{ broken")
         self.assertIn(self.item.key, link.load_state()["merged"])
 
@@ -524,6 +710,11 @@ class ClassifyMergeTests(LinkTestCase):
     def test_conflicting_value_next_to_present_entries_is_partial(self):
         self.write_json(self.item.target, {"permissions": {"ask": "oops", "deny": ["Agent(claude)"]}})
         self.assertEqual(link.classify_merge(self.item), "merge_partial")
+
+    def test_empty_target_is_none_not_invalid(self):
+        self.item.target.parent.mkdir(parents=True)
+        self.item.target.write_text("")
+        self.assertEqual(link.classify_merge(self.item), "merge_none")
 
     def test_invalid_json_is_flagged(self):
         self.item.target.parent.mkdir(parents=True)
@@ -600,17 +791,20 @@ class CliTests(LinkTestCase):
     def test_status_renders_claude_table_with_kinds_and_marks(self):
         self.link_claude([self.settings_key])
         self.write_json(self.home / ".claude.json", {"mcpServers": {"context7": {"type": "http"}}})
-        link.console.file.seek(0)
-        link.console.file.truncate()
+        self.clear_output()
         self.assertEqual(link.cmd_status(), 0)
-        rows = {
-            key: next(line for line in self.output().splitlines() if key in line)
-            for key in ("implementer.md", "tdvg-settings.json", "tdvg-mcp.json")
-        }
         self.assertIn("Claude sync status", self.output())
-        self.assertRegex(rows["implementer.md"], r"symlink\s+│\s+·")
-        self.assertRegex(rows["tdvg-settings.json"], r"merge\s+│\s+✓ \*")
-        self.assertRegex(rows["tdvg-mcp.json"], r"merge\s+│\s+~")  # url missing
+        self.assertEqual(
+            self.table_row(self.agent_key),
+            [self.agent_key, "~/.claude/agents/implementer.md", "symlink", "·"],
+        )
+        self.assertEqual(
+            self.table_row(self.settings_key),
+            [self.settings_key, "~/.claude/settings.json", "merge", "✓ *"],
+        )
+        self.assertEqual(  # url missing
+            self.table_row(self.mcp_key), [self.mcp_key, "~/.claude.json", "merge", "~"]
+        )
 
     def test_list_shows_claude_items(self):
         self.assertEqual(link.cmd_list(), 0)
@@ -623,6 +817,579 @@ class CliTests(LinkTestCase):
         args = parser.parse_args(["link", "--claude=a,b", "--skip-claude"])
         self.assertEqual((args.claude, args.skip_claude), ("a,b", True))
         self.assertEqual(parser.parse_args(["unlink", "--claude=a"]).claude, "a")
+
+
+class NothingFoundTests(LinkTestCase):
+    def test_empty_repo_message_mentions_antigravity(self):
+        self.assertEqual(link.cmd_link(None, None, None, False, False), 1)
+        self.assertEqual(link.cmd_status(), 1)
+        expected = f"no Antigravity items in {self.repo / 'antigravity'}"
+        self.assertEqual(self.flat_output().count(expected), 2)
+
+    def test_antigravity_only_repo_is_not_empty(self):
+        self.write("antigravity/AGENTS.md")
+        self.assertEqual(link.cmd_status(), 0)
+        rc = link.cmd_link(None, None, None, False, False, skip_antigravity=True)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Nothing found", self.output())
+
+
+class OpenCodeLinkTests(LinkTestCase):
+    """Characterizes OpenCode item selection in cmd_link."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("opencode/agents/a.md")
+        self.write("opencode/plugins/p/x.ts")
+        self.write("opencode/plugins/p/y.ts")
+
+    def link_opencode(self, opencode_arg=None, skip_opencode=False):
+        return link.cmd_link(None, None, opencode_arg, True, skip_opencode, None, True)
+
+    def test_plugin_directory_key_links_all_its_files(self):
+        self.assertEqual(self.link_opencode(["opencode/plugins/p/"]), 0)
+        plugins = self.home / ".config" / "opencode" / "plugins" / "p"
+        self.assertTrue((plugins / "x.ts").is_symlink())
+        self.assertTrue((plugins / "y.ts").is_symlink())
+        self.assertEqual(
+            sorted(link.load_state()["linked_items"]),
+            ["opencode/plugins/p/x.ts", "opencode/plugins/p/y.ts"],
+        )
+
+    def test_unknown_opencode_key_fails_without_changes(self):
+        self.assertEqual(
+            self.link_opencode(["opencode/agents/a.md", "opencode/nope.md"]), 1
+        )
+        self.assertIn("Unknown OpenCode items", self.output())
+        self.assertFalse((self.home / ".config").exists())
+
+    def test_skip_opencode_prints_and_touches_nothing(self):
+        self.assertEqual(self.link_opencode(skip_opencode=True), 0)
+        self.assertIn("skipping OpenCode items (--skip-opencode)", self.output())
+        self.assertFalse((self.home / ".config").exists())
+
+    def test_interactive_prompt_title(self):
+        with mock.patch.object(link.questionary, "checkbox") as checkbox:
+            checkbox.return_value.ask.return_value = []
+            self.assertEqual(self.link_opencode(), 0)
+        self.assertEqual(checkbox.call_args.args[0], "Select OpenCode items to link:")
+
+
+class AntigravityCliTests(LinkTestCase):
+    def setUp(self):
+        super().setUp()
+        self.agent_src = self.write("antigravity/agents/implementer.md")
+        self.write_json(self.repo / "antigravity/configs/tdvg-settings.json", SETTINGS)
+        self.write_json(self.repo / "antigravity/configs/tdvg-mcp.json", MCP)
+        self.agent_key = "antigravity/agents/implementer.md"
+        self.settings_key = "antigravity/configs/tdvg-settings.json"
+        self.mcp_key = "antigravity/configs/tdvg-mcp.json"
+        self.agent_target = (
+            self.home / ".gemini" / "config" / "agents" / "implementer.md"
+        )
+        self.settings_target = (
+            self.home / ".gemini" / "antigravity-cli" / "settings.json"
+        )
+        self.mcp_target = self.home / ".gemini" / "config" / "mcp_config.json"
+
+    def link_antigravity(self, antigravity_arg=None, skip_antigravity=False):
+        return link.cmd_link(
+            None,
+            None,
+            None,
+            True,
+            True,
+            skip_claude=True,
+            antigravity_arg=antigravity_arg,
+            skip_antigravity=skip_antigravity,
+        )
+
+    def test_link_with_antigravity_arg_links_symlinks_and_merges(self):
+        self.mcp_target.parent.mkdir(parents=True)
+        self.mcp_target.write_text("")  # agy ships a 0-byte mcp_config.json
+        rc = self.link_antigravity([self.agent_key, self.settings_key, self.mcp_key])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.agent_target.resolve(), self.agent_src.resolve())
+        self.assertIn("permissions", self.read_json(self.settings_target))
+        self.assertIn("context7", self.read_json(self.mcp_target)["mcpServers"])
+        state = link.load_state()
+        self.assertEqual(state["linked_items"], [self.agent_key])
+        self.assertEqual(set(state["merged"]), {self.settings_key, self.mcp_key})
+        out = self.flat_output()
+        self.assertEqual(out.count("Close all agy sessions"), 1)
+        self.assertIn(f"! {self.settings_key} merges into {self.settings_target}", out)
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_claude_settings_merge_shows_no_agy_warning(self):
+        self.write_json(self.repo / "claude/configs/tdvg-settings.json", SETTINGS)
+        rc = link.cmd_link(
+            None,
+            None,
+            None,
+            True,
+            True,
+            claude_arg=["claude/configs/tdvg-settings.json"],
+            skip_antigravity=True,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "permissions", self.read_json(self.home / ".claude" / "settings.json")
+        )
+        self.assertNotIn("agy", self.output())
+
+    def test_unknown_antigravity_key_fails_without_changes(self):
+        rc = self.link_antigravity([self.agent_key, "antigravity/nope.md"])
+        self.assertEqual(rc, 1)
+        self.assertIn("Unknown Antigravity items", self.output())
+        self.assertFalse((self.home / ".gemini").exists())
+
+    def test_skip_antigravity_touches_nothing(self):
+        self.assertEqual(self.link_antigravity(skip_antigravity=True), 0)
+        self.assertIn("skipping Antigravity items (--skip-antigravity)", self.output())
+        self.assertFalse((self.home / ".gemini").exists())
+
+    def test_interactive_selection_merges_settings_with_warning_but_no_confirm(self):
+        with (
+            mock.patch.object(link, "prompt_items") as prompt,
+            mock.patch.object(link, "confirm_claude_json") as confirm,
+            mock.patch.object(link.questionary, "confirm") as any_confirm,
+        ):
+            prompt.return_value = [
+                i
+                for i in link.discover_antigravity_items()
+                if i.key == self.settings_key
+            ]
+            self.assertEqual(self.link_antigravity(), 0)
+        shown, title = prompt.call_args.args
+        self.assertEqual(
+            {i.key for i in shown}, {self.agent_key, self.settings_key, self.mcp_key}
+        )
+        self.assertEqual(title, "Select Antigravity items to link:")
+        confirm.assert_not_called()
+        any_confirm.assert_not_called()
+        self.assertIn("permissions", self.read_json(self.settings_target))
+        self.assertIn("Close all agy sessions", self.output())
+        self.assertFalse(self.agent_target.exists())
+
+    def test_status_renders_antigravity_table_with_kinds_and_marks(self):
+        self.link_antigravity([self.settings_key])
+        self.mcp_target.parent.mkdir(parents=True)
+        self.mcp_target.write_text("")
+        self.clear_output()
+        self.assertEqual(link.cmd_status(), 0)
+        self.assertIn("Antigravity sync status", self.output())
+        self.assertEqual(
+            self.table_row(self.agent_key),
+            [self.agent_key, "~/.gemini/config/agents/implementer.md", "symlink", "·"],
+        )
+        self.assertEqual(
+            self.table_row(self.settings_key),
+            [
+                self.settings_key,
+                "~/.gemini/antigravity-cli/settings.json",
+                "merge",
+                "✓ *",
+            ],
+        )
+        self.assertEqual(  # empty file: nothing merged
+            self.table_row(self.mcp_key),
+            [self.mcp_key, "~/.gemini/config/mcp_config.json", "merge", "·"],
+        )
+
+    def test_status_prints_the_legend_once_after_all_tables(self):
+        self.write("opencode/agents/a.md")
+        self.write("claude/CLAUDE.md")
+        self.assertEqual(link.cmd_status(), 0)
+        out = self.output()
+        plain = Console(file=io.StringIO(), width=200)
+        plain.print(link.STATUS_LEGEND)
+        legend = plain.file.getvalue()
+        self.assertEqual(out.count(legend), 1)
+        self.assertGreater(out.index(legend), out.index("Antigravity sync status"))
+        self.assertLess(
+            out.index("OpenCode sync status"), out.index("Claude sync status")
+        )
+        self.assertLess(
+            out.index("Claude sync status"), out.index("Antigravity sync status")
+        )
+
+    def test_list_shows_antigravity_items(self):
+        self.assertEqual(link.cmd_list(), 0)
+        out = self.output()
+        self.assertIn("Antigravity items in repo (3)", out)
+        self.assertIn(
+            f"- {self.settings_key} → ~/.gemini/antigravity-cli/settings.json  JSON merge",
+            out,
+        )
+        self.assertIn(
+            f"- {self.agent_key} → ~/.gemini/config/agents/implementer.md\n", out
+        )
+
+    def test_parser_accepts_antigravity_flags(self):
+        parser = link.build_parser()
+        args = parser.parse_args(["link", "--antigravity=a,b", "--skip-antigravity"])
+        self.assertEqual((args.antigravity, args.skip_antigravity), ("a,b", True))
+        self.assertEqual(
+            parser.parse_args(["unlink", "--antigravity=a"]).antigravity, "a"
+        )
+
+    def test_main_passes_antigravity_flags_to_link_and_unlink(self):
+        skip_others = ["--skip-skills", "--skip-opencode", "--skip-claude"]
+        self.assertEqual(link.main(["link", *skip_others, "--skip-antigravity"]), 0)
+        self.assertIn("skipping Antigravity items", self.output())
+        self.assertEqual(
+            link.main(["link", *skip_others, f"--antigravity={self.agent_key}"]), 0
+        )
+        self.assertTrue(self.agent_target.is_symlink())
+        self.assertEqual(link.main(["unlink", f"--antigravity={self.agent_key}"]), 0)
+        self.assertFalse(self.agent_target.exists())
+
+
+class AntigravityUnlinkTests(LinkTestCase):
+    def setUp(self):
+        super().setUp()
+        for tree in ("claude", "antigravity"):
+            self.write(f"{tree}/agents/implementer.md")
+            self.write_json(self.repo / f"{tree}/configs/tdvg-settings.json", SETTINGS)
+        self.claude_keys = {
+            "claude/agents/implementer.md",
+            "claude/configs/tdvg-settings.json",
+        }
+        self.agy_agent_key = "antigravity/agents/implementer.md"
+        self.agy_settings_key = "antigravity/configs/tdvg-settings.json"
+        self.agy_agent = self.home / ".gemini" / "config" / "agents" / "implementer.md"
+        self.agy_settings = self.home / ".gemini" / "antigravity-cli" / "settings.json"
+        self.write_json(self.agy_settings, {"theme": "dark"})
+        rc = link.cmd_link(
+            None,
+            None,
+            None,
+            True,
+            True,
+            claude_arg=sorted(self.claude_keys),
+            antigravity_arg=[self.agy_agent_key, self.agy_settings_key],
+        )
+        self.assertEqual(rc, 0)
+
+    def unlink(self, opencode=None, claude=None, antigravity=None):
+        return link.cmd_unlink(None, None, opencode, claude, antigravity)
+
+    def tracked(self):
+        state = link.load_state()
+        return set(state["linked_items"]) | set(state["merged"])
+
+    def assert_antigravity_untouched(self):
+        self.assertTrue(self.agy_agent.is_symlink())
+        self.assertIn("permissions", self.read_json(self.agy_settings))
+        self.assertLessEqual(
+            {self.agy_agent_key, self.agy_settings_key}, self.tracked()
+        )
+
+    def assert_claude_untouched(self):
+        self.assertTrue(
+            (self.home / ".claude" / "agents" / "implementer.md").is_symlink()
+        )
+        self.assertIn(
+            "permissions", self.read_json(self.home / ".claude" / "settings.json")
+        )
+        self.assertLessEqual(self.claude_keys, self.tracked())
+
+    def test_antigravity_arg_unlinks_and_reverts_only_antigravity_items(self):
+        self.assertEqual(
+            self.unlink(antigravity=[self.agy_agent_key, self.agy_settings_key]), 0
+        )
+        self.assertFalse(self.agy_agent.is_symlink())
+        self.assertEqual(self.read_json(self.agy_settings), {"theme": "dark"})
+        self.assertEqual(self.tracked(), self.claude_keys)
+        self.assert_claude_untouched()
+
+    def test_antigravity_arg_selects_only_the_named_item(self):
+        self.unlink(antigravity=[self.agy_settings_key])
+        self.assertEqual(self.read_json(self.agy_settings), {"theme": "dark"})
+        self.assertTrue(self.agy_agent.is_symlink())
+        self.assertIn(self.agy_agent_key, self.tracked())
+
+    def test_bare_unlink_handles_antigravity_items(self):
+        self.assertEqual(self.unlink(), 0)
+        self.assertFalse(self.agy_agent.is_symlink())
+        self.assertEqual(self.read_json(self.agy_settings), {"theme": "dark"})
+        self.assertEqual(self.tracked(), set())
+
+    def test_antigravity_arg_accepts_stale_tracked_keys(self):
+        (self.repo / self.agy_agent_key).unlink()
+        self.assertEqual(self.unlink(antigravity=[self.agy_agent_key]), 0)
+        self.assertFalse(self.agy_agent.is_symlink())
+        self.assertNotIn(self.agy_agent_key, self.tracked())
+
+    def test_unknown_antigravity_key_is_an_error(self):
+        self.assertEqual(self.unlink(antigravity=["antigravity/nope.md"]), 1)
+        self.assertIn("Unknown Antigravity items", self.output())
+        self.assert_antigravity_untouched()
+
+
+class LinkOutcomeTests(LinkTestCase):
+    """link reports failed symlinks/merges and then exits 1; skips are not
+    failures."""
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions")
+    def test_a_failed_symlink_or_merge_fails_the_run(self):
+        self.write("opencode/agents/a.md")
+        self.write("opencode/command/c.md")
+        self.write_json(self.repo / "claude/configs/tdvg-settings.json", SETTINGS)
+        agents = self.home / ".config" / "opencode" / "agents"
+        agents.mkdir(parents=True)
+        os.chmod(agents, 0o555)
+        self.addCleanup(os.chmod, agents, 0o755)
+        settings = self.home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("{ broken")
+        rc = link.cmd_link(
+            None,
+            None,
+            ["opencode/agents/a.md", "opencode/command/c.md"],
+            True,
+            False,
+            claude_arg=["claude/configs/tdvg-settings.json"],
+            skip_antigravity=True,
+        )
+        self.assertEqual(rc, 1)
+        out = self.flat_output()
+        self.assertIn("✗ opencode/agents/a.md: [Errno 13] Permission denied", out)
+        self.assertIn("✗ claude/configs/tdvg-settings.json:", out)
+        self.assertIn("created=1 already_ok=0 backed_up=0 skipped=0 failed=2", out)
+        command = self.home / ".config" / "opencode" / "command" / "c.md"
+        self.assertTrue(command.is_symlink())
+        state = link.load_state()
+        self.assertEqual(state["linked_items"], ["opencode/command/c.md"])
+        self.assertEqual(state["merged"], {})
+
+    def test_skips_are_not_failures(self):
+        self.write("opencode/configs/tdvg-required.json", "{}")  # managed: needs root
+        self.write("opencode/agents/a.md")
+        mine = self.home / ".config" / "opencode" / "agents" / "a.md"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("mine")
+        self.write_json(self.repo / "claude/configs/tdvg-settings.json", SETTINGS)
+        settings = self.write_json(
+            self.home / ".claude" / "settings.json", {"permissions": {"ask": "mine"}}
+        )
+        with (
+            mock.patch.object(link, "is_root", return_value=False),
+            mock.patch.object(link, "prompt_conflict", return_value="skip"),
+            mock.patch.object(link, "prompt_merge_conflict", return_value="skip"),
+        ):
+            rc = link.cmd_link(
+                None,
+                None,
+                ["opencode/configs/tdvg-required.json", "opencode/agents/a.md"],
+                True,
+                False,
+                claude_arg=["claude/configs/tdvg-settings.json"],
+                skip_antigravity=True,
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("skipped=3 failed=0", self.flat_output())
+        self.assertEqual(mine.read_text(), "mine")
+        self.assertEqual(self.read_json(settings), {"permissions": {"ask": "mine"}})
+
+
+class UnlinkScopeTests(LinkTestCase):
+    """With any filter, unlink only touches the categories whose own flag is
+    given (skills: --skills/--harnesses); bare unlink touches everything."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("skills/s/SKILL.md")
+        self.write("opencode/agents/a.md")
+        for tree in ("claude", "antigravity"):
+            self.write(f"{tree}/agents/x.md")
+            self.write_json(self.repo / f"{tree}/configs/tdvg-settings.json", SETTINGS)
+        gemini = self.home / ".gemini"
+        self.places = {
+            "skill@agents": self.home / ".agents" / "skills" / "s",
+            "skill@claude": self.home / ".claude" / "skills" / "s",
+            "opencode": self.home / ".config" / "opencode" / "agents" / "a.md",
+            "claude": self.home / ".claude" / "agents" / "x.md",
+            "claude-merge": self.home / ".claude" / "settings.json",
+            "antigravity": gemini / "config" / "agents" / "x.md",
+            "antigravity-merge": gemini / "antigravity-cli" / "settings.json",
+        }
+        self.state_keys = {
+            "opencode": "opencode/agents/a.md",
+            "claude": "claude/agents/x.md",
+            "claude-merge": "claude/configs/tdvg-settings.json",
+            "antigravity": "antigravity/agents/x.md",
+            "antigravity-merge": "antigravity/configs/tdvg-settings.json",
+        }
+
+    def link_all(self):
+        rc = link.cmd_link(
+            ["s"],
+            ["agents", "claude"],
+            ["opencode/agents/a.md"],
+            False,
+            False,
+            claude_arg=["claude/agents/x.md", "claude/configs/tdvg-settings.json"],
+            antigravity_arg=[
+                "antigravity/agents/x.md",
+                "antigravity/configs/tdvg-settings.json",
+            ],
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.in_place(), set(self.places))
+        self.assertEqual(self.tracked(), set(self.places))
+
+    def tracked(self):
+        """The categories still tracked in the state file."""
+        state = link.load_state()
+        names = {f"skill@{harness}" for _, harness in state["linked"]}
+        for name, key in self.state_keys.items():
+            records = (
+                state["merged"] if name.endswith("-merge") else state["linked_items"]
+            )
+            if key in records:
+                names.add(name)
+        return names
+
+    def in_place(self):
+        """The categories whose link or merge is still in place."""
+        placed = set()
+        for name, path in self.places.items():
+            if name.endswith("-merge"):
+                if path.is_file() and "permissions" in self.read_json(path):
+                    placed.add(name)
+            elif path.is_symlink():
+                placed.add(name)
+        return placed
+
+    def test_each_filter_touches_only_its_own_categories(self):
+        everything = set(self.places)
+        skills = {"skill@agents", "skill@claude"}
+        cases = [
+            ({}, set()),
+            ({"skills": ["s"]}, everything - skills),
+            ({"harnesses": ["claude"]}, everything - {"skill@claude"}),
+            ({"skills": ["s"], "harnesses": ["agents"]}, everything - {"skill@agents"}),
+            ({"opencode": ["opencode/agents/a.md"]}, everything - {"opencode"}),
+            (
+                {"claude": ["claude/agents/x.md", "claude/configs/tdvg-settings.json"]},
+                everything - {"claude", "claude-merge"},
+            ),
+            (
+                {
+                    "antigravity": [
+                        "antigravity/agents/x.md",
+                        "antigravity/configs/tdvg-settings.json",
+                    ]
+                },
+                everything - {"antigravity", "antigravity-merge"},
+            ),
+            (
+                {
+                    "claude": ["claude/agents/x.md"],
+                    "antigravity": ["antigravity/configs/tdvg-settings.json"],
+                },
+                everything - {"claude", "antigravity-merge"},
+            ),
+            (
+                {"skills": ["s"], "opencode": ["opencode/agents/a.md"]},
+                everything - skills - {"opencode"},
+            ),
+        ]
+        for flags, expected in cases:
+            with self.subTest(flags=flags):
+                self.link_all()
+                rc = link.cmd_unlink(
+                    flags.get("skills"),
+                    flags.get("harnesses"),
+                    flags.get("opencode"),
+                    flags.get("claude"),
+                    flags.get("antigravity"),
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(self.in_place(), expected)
+                self.assertEqual(self.tracked(), expected)
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions")
+    def test_a_link_that_cannot_be_removed_stays_tracked_and_fails_the_run(self):
+        self.link_all()
+        stuck = {"skill@agents", "opencode"}
+        for name in stuck:
+            directory = self.places[name].parent
+            os.chmod(directory, 0o555)
+            self.addCleanup(os.chmod, directory, 0o755)
+        self.assertEqual(link.cmd_unlink(None, None, None), 1)
+        out = self.flat_output()
+        self.assertIn("✗ s from agents: [Errno 13] Permission denied", out)
+        self.assertIn("✗ opencode/agents/a.md: [Errno 13] Permission denied", out)
+        self.assertIn("removed=5 failed=2", out)
+        self.assertEqual(self.in_place(), stuck)
+        self.assertEqual(self.tracked(), stuck)
+
+    def test_unlink_rejects_unknown_skills_and_harnesses(self):
+        self.link_all()
+        cases = [
+            ({"skills": ["zz", "aa"]}, "Unknown skills: aa, zz"),
+            ({"harnesses": ["nope"]}, "Unknown harnesses: nope"),
+            (
+                {"skills": ["s"], "harnesses": ["agents", "nope"]},
+                "Unknown harnesses: nope",
+            ),
+        ]
+        for flags, message in cases:
+            with self.subTest(flags=flags):
+                self.clear_output()
+                rc = link.cmd_unlink(flags.get("skills"), flags.get("harnesses"), None)
+                self.assertEqual(rc, 1)
+                self.assertIn(message, self.output())
+                self.assertEqual(self.in_place(), set(self.places))
+                self.assertEqual(self.tracked(), set(self.places))
+
+    def test_unlink_accepts_a_tracked_skill_that_left_the_repo(self):
+        self.link_all()
+        shutil.rmtree(self.repo / "skills" / "s")
+        self.assertEqual(link.cmd_unlink(["s"], None, None), 0)
+        skill_links = {"skill@agents", "skill@claude"}
+        self.assertEqual(self.in_place(), set(self.places) - skill_links)
+        self.assertEqual(self.tracked(), set(self.places) - skill_links)
+
+    def test_link_rejects_unknown_skills_and_harnesses(self):
+        cases = [
+            ((["zz", "s", "aa"], ["agents"]), "Unknown skills: aa, zz"),
+            ((["s"], ["agents", "zz", "aa"]), "Unknown harnesses: aa, zz"),
+        ]
+        for (skills, harnesses), message in cases:
+            with self.subTest(message=message):
+                self.clear_output()
+                rc = link.cmd_link(
+                    skills,
+                    harnesses,
+                    None,
+                    False,
+                    True,
+                    skip_claude=True,
+                    skip_antigravity=True,
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn(message, self.output())
+                self.assertEqual(self.in_place(), set())
+                self.assertEqual(self.tracked(), set())
+
+    def test_tracked_key_of_another_tree_is_unknown(self):
+        self.link_all()
+        cases = [
+            ("opencode", "OpenCode", "claude/agents/x.md"),
+            ("claude", "Claude", "antigravity/configs/tdvg-settings.json"),
+            ("antigravity", "Antigravity", "opencode/agents/a.md"),
+        ]
+        for flag, name, key in cases:
+            with self.subTest(flag=flag):
+                self.clear_output()
+                args = {"opencode_arg": None, f"{flag}_arg": [key]}
+                self.assertEqual(link.cmd_unlink(None, None, **args), 1)
+                self.assertIn(f"Unknown {name} items: {key}", self.output())
+                self.assertEqual(self.in_place(), set(self.places))
+                self.assertEqual(self.tracked(), set(self.places))
 
 
 class StateTests(LinkTestCase):

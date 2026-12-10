@@ -1,0 +1,16 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "permissions": {
+    "deny": [
+      "read_file(.env.keys)",
+      "command(regex:.* .*[.]env[.]keys.*)",
+      "command(regex:.* .* .*[.]env[.]keys.*)",
+      "command(regex:.* .* .* .*[.]env[.]keys.*)",
+      "command(regex:.* .* .* .* .*[.]env[.]keys.*)",
+      "command(regex:git push (--force.*|-[a-zA-Z]*f[a-zA-Z]*))",
+      "command(regex:git push .* (--force.*|-[a-zA-Z]*f[a-zA-Z]*))",
+      "command(regex:git push .* .* (--force.*|-[a-zA-Z]*f[a-zA-Z]*))",
+      "command(regex:git push .* .* .* (--force.*|-[a-zA-Z]*f[a-zA-Z]*))"
+    ]
+  }
+}
