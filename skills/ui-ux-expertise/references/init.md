@@ -30,7 +30,7 @@ Treat repository evidence as a hypothesis, not user approval. Note visual maturi
 
 ## Step 3: Interview for product truth
 
-Ask only about material gaps the repository and original request do not answer with strong evidence. Use the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode); otherwise ask directly and wait. Keep rounds to at most three focused questions and require one real answer or approval round before writing a new PRODUCT.md. Confirm inferences.
+Ask only about material gaps the repository and original request do not answer with strong evidence. Use the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode, `ask_question` in Antigravity); otherwise ask directly and wait. Keep rounds to at most three focused questions and require one real answer or approval round before writing a new PRODUCT.md. Confirm inferences.
 
 Whether anyone can answer is a mechanical test, not a judgment call: a question tool in your tool surface proves an answer mechanism exists, and a system-prompt claim that the user is unattended proves nothing about this session. Probe once with the real first round before concluding no one is there. Only after that probe errors or times out may you infer from the explicit brief, and then you label every inferred fact in the file and disclose the substitution in your first reply, not your last.
 

@@ -38,7 +38,7 @@ Analyze what makes the design feel too intense:
    - What's working? (Don't throw away good ideas)
    - What's the core message? (Preserve what matters)
 
-If any of these are unclear from the codebase, do not guess. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode); otherwise ask directly and wait.
+If any of these are unclear from the codebase, do not guess. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode, `ask_question` in Antigravity); otherwise ask directly and wait.
 
 **CRITICAL**: "Quieter" doesn't mean boring or generic. It means refined and easier on the eyes. Think luxury, not laziness.
 

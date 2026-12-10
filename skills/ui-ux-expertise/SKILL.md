@@ -22,7 +22,7 @@ Design and build interfaces the way an award-winning design director would: prod
 
 ### 1. Clarification gate
 
-Before you change anything, confirm with the user, two or three questions per round at most (use `AskUserQuestion` in Claude Code, `question` in OpenCode, otherwise ask and wait):
+Before you change anything, confirm with the user, two or three questions per round at most (use `AskUserQuestion` in Claude Code, `question` in OpenCode, `ask_question` in Antigravity, otherwise ask and wait):
 
 - **Target and boundaries:** which page, route, or component, and what must stay untouched.
 - **Mode:** propose Persuade, Operate, Read, or Experience from the surface (see Modes below) and let the user confirm.

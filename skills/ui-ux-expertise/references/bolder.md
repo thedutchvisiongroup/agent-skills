@@ -8,7 +8,7 @@
 
 ## Scope is sovereign
 
-"Everything else stays" is a literal instruction. Touch only the named target. Do not restyle its neighbors, do not migrate the page to a new idea, do not add colors, fonts, radii, shadows, or system primitives the surface does not already own. If the existing system genuinely cannot express the direction, do not expand it on your own. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode); otherwise ask directly and wait. Name the exact addition and the job it would do.
+"Everything else stays" is a literal instruction. Touch only the named target. Do not restyle its neighbors, do not migrate the page to a new idea, do not add colors, fonts, radii, shadows, or system primitives the surface does not already own. If the existing system genuinely cannot express the direction, do not expand it on your own. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode, `ask_question` in Antigravity); otherwise ask directly and wait. Name the exact addition and the job it would do.
 
 ## Why it reads flat
 

@@ -159,7 +159,7 @@ Write the full report into the chat response. Nothing is persisted; `/ui-ux-expe
 
 ### Ask the User
 
-**After presenting findings**, use targeted questions based on what was actually found. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode); otherwise ask directly and wait. These answers will shape the action plan.
+**After presenting findings**, use targeted questions based on what was actually found. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode, `ask_question` in Antigravity); otherwise ask directly and wait. These answers will shape the action plan.
 
 Ask in the same message that carries the report, with the report written out first and the question last. Do not split the two across turns: a turn that ends on the report is a turn that ends, and the questions never arrive. Order within the message is what matters, because prose emitted after a structured question is withheld until the user answers.
 

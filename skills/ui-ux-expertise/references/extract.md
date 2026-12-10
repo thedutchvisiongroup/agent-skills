@@ -6,7 +6,7 @@ Identify reusable patterns, components, and design tokens, then extract and cons
 
 Find the design system, component library, or shared UI directory. Understand its structure: component organization, naming conventions, design token structure, import/export conventions.
 
-**CRITICAL**: If no design system exists, do not create one yet. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode); otherwise ask directly and wait. Understand the preferred location and structure first.
+**CRITICAL**: If no design system exists, do not create one yet. STOP and ask the user, using the structured question tool when available (`AskUserQuestion` in Claude Code, `question` in OpenCode, `ask_question` in Antigravity); otherwise ask directly and wait. Understand the preferred location and structure first.
 
 ## Step 2: Identify Patterns
 
