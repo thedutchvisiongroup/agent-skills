@@ -33,7 +33,7 @@ Any ONE of these forces online research — no exceptions:
 | 2 | A finding depends on version-specific behavior (default configs, deprecated algorithms, parser quirks) | Defaults and deprecations change per release |
 | 3 | A candidate finding has Low/Medium confidence AND potentially High/Critical impact | Cheap research beats a missed critical |
 | 4 | Dependency versions need advisory status (ALWAYS — every review) | Known-CVE status exists only online (OSV/NVD/GitHub Advisory) |
-| 5 | Phase 3 Language Deep-Dive: language-specific vulnerability patterns for each detected language | Patterns evolve faster than training data |
+| 5 | Phase 3 Language Deep-Dive: a relevant language and version without recorded current research | Patterns evolve faster than training data |
 | 6 | You are about to write "probably safe", "should be fine", "unlikely exploitable", or "by default this is secure" | Those phrases mark unverified assumptions |
 | 7 | The code handles cryptography and you need to confirm an algorithm/mode/library is still considered sound | Cryptographic guidance changes (e.g., new attacks, deprecations) |
 

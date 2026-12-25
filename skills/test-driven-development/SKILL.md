@@ -58,7 +58,7 @@ You MUST NOT begin mode work until the gate is passed. The gate is **detect-then
 
 **Detect (before asking):** inspect relevant manifests, CI/config, behavior and tests. Applicable coordinator detection evidence may be reused after checking scope and versions (Phases 1–2).
 
-**Validate + ask:** confirm each element below. Explicitly user-confirmed answers in an approved delegation contract satisfy matching items; approval alone does not answer omitted items. Do not re-ask confirmed answers. Missing answers/mismatches go to the coordinator; direct work validates with the user.
+**Validate + ask:** confirm each element below. Explicitly user-confirmed answers in an approved delegation contract satisfy matching items; approval alone does not answer omitted items. Do not re-ask confirmed answers. In delegated work, return `NEEDS_CONTEXT` when a missing answer or mismatch changes the outcome; otherwise name your assumption in the report and continue. Direct work validates with the user.
 
 - [ ] **What is tested + scope** — Which code/feature/module must be covered, and what is explicitly OUT of scope?
 - [ ] **Role + mode** — (A) test-first implementation/test writing, (B) independent review, (C) improvement; confirm the role's edit boundary. Delegated test specialists use B.
@@ -70,7 +70,7 @@ You MUST NOT begin mode work until the gate is passed. The gate is **detect-then
 STOP. Has the gate passed?
 - [ ] Yes, I detected stack/framework/conventions/coverage-config myself
 - [ ] Yes, I validated every element with the user or matching user-confirmed delegation answers
-- [ ] Yes, I asked for everything I could not detect
+- [ ] Yes, I asked for everything I could not detect (delegated: everything that changes the outcome; the rest is a named assumption)
 - [ ] Yes, I know the mode(s) and their order
 If any box is unchecked: ASK. Do not start mode work.
 ```
@@ -91,7 +91,9 @@ Do not reconstruct identical baselines, tooling inventories or research per agen
 
 - Every reviewer still reasons independently about changed behavior and tests; evidence reuse never means accepting the author's verdict.
 - Run/research again when code, configuration, dependencies or environment changed, evidence is missing/stale, or a concrete doubt is unanswered.
-- Use focused tests during the local cycle and fix rounds. Run relevant full checks at batch completion and after integration changes; do not repeat an unchanged full run solely for another review seat.
+- Use focused tests during the local cycle and fix rounds. A full suite runs once per version: in delegated work the implementer runs the affected tests and the coordinator runs the full suite after integration; in direct work you run it once at the end.
+- A delegated reviewer NEVER runs the full suite, a full coverage run or repeated runs of everything. It reads the recorded evidence, reads the tests, and runs the one test that settles a concrete doubt. Missing evidence is a finding for the coordinator.
+- On a machine shared with other agents, run suites, builds and browsers through `agentrun` (skill `using-subagents`): it caps memory and lets one heavy command run at a time. NEVER start a stress or load test without explicit approval for that test.
 - Use existing coverage/mutation tooling where relevant; report absent/inapplicable tools and unverified claims. Exceptions to new tests and to test review are separate, explicit, advance-approved plan decisions with reason and alternative verification. Never infer an exception from task size.
 
 ## The Six Phases
@@ -135,9 +137,9 @@ If any box is unchecked: read more before writing or judging tests.
    | Go | `go test`, `-coverprofile`, `testify` |
    | Rust | `cargo test`, `tarpaulin`/`llvm-cov`, `proptest`, `cargo-mutants` |
 
-2. **Establish a baseline when a suite exists** — execute the relevant suite/coverage or assess recorded baseline evidence under Evidence-Oriented Reuse. Before/after comparisons refer to the correct revisions. Investigate flakiness with focused repeats; one Green is not determinism proof.
+2. **Establish a baseline when a suite exists** — use recorded evidence, or run the tests that cover the code you will touch; the full suite only when you own it (see Evidence-Oriented Reuse). Before/after comparisons refer to the correct revisions. Investigate flakiness with focused repeats; one Green is not determinism proof.
 
-3. **Language-specific validation.** For each language in scope follow `references/online-research-protocol.md`. Validate relevant framework/version claims using current authoritative sources or applicable documented research. Investigate unresolved questions online; report newly collected versus reused sources.
+3. **Language-specific validation.** Research what your work or verdict depends on: a framework feature, version-specific behavior or an open doubt. Follow `references/online-research-protocol.md` for those, reuse research already recorded for the same versions, and name your sources. A language you merely encounter needs no research.
 
 4. **Missing tools: report + benefit.** Record missing/inapplicable runner, coverage, mutation or flakiness tooling and its benefit. Respect role-bound installation authority; reviewers never install.
 
@@ -145,7 +147,7 @@ If any box is unchecked: read more before writing or judging tests.
 STOP. Did you handle tooling and language research?
 - [ ] Yes, I detected the test runner + coverage tool from config/CI
 - [ ] Yes, I established a revision-bound baseline or reported its absence/applicable exceptions
-- [ ] Yes, I validated relevant language-specific claims against current, applicable sources
+- [ ] Yes, I validated the language-specific claims I rely on against current, applicable sources
 - [ ] Yes, I reported tooling gaps and respected role-bound installation authority
 If any box is unchecked: GO BACK and complete it.
 ```
@@ -201,7 +203,7 @@ If any box is unchecked: GO BACK and finish.
 
 **Verify current results using execution evidence, never assumptions.** Apply Evidence-Oriented Reuse; changed code/tests require covering checks for the new revision.
 
-- **Mode A:** capture Red, focused Green and covering checks after refactoring; verify the relevant full suite at batch completion. Direct tests-only work may remain Red with an explicit production handoff.
+- **Mode A:** capture Red, focused Green and covering checks after refactoring; run the affected tests once more at the end, and the full suite when you own it. Direct tests-only work may remain Red with an explicit production handoff.
 - **Mode B:** assess applicable suite/coverage evidence; run focused probes/repeats for concrete doubts. Report unverified claims and observed flakiness.
 - **Mode C:** compare applicable before evidence with covering execution after the changed revision; verify root-cause improvement, regressions and relevant coverage.
 - Assess available/applicable coverage against revision-bound baseline and agreed goals; report missing evidence rather than inventing a score.
