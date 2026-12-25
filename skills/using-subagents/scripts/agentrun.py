@@ -313,7 +313,7 @@ def uncapped_containers(root: Path) -> str | None:
             if ids
             else ""
         )
-    except OSError, subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     rows = [line.split("\t") for line in listing.splitlines() if line.count("\t") == 2]
     names = [(name.lstrip("/"), where) for name, limit, where in rows if limit == "0"]
@@ -482,7 +482,7 @@ def code_tree(root: Path) -> str | None:
 def reusable(path: Path) -> dict | None:
     try:
         record = json.loads(path.read_text())
-    except FileNotFoundError, ValueError:
+    except (FileNotFoundError, ValueError):
         return None
     fresh = time.time() - record["started"] < REUSE_SECONDS
     return record if fresh and record["exit"] == 0 and record["stable"] else None
@@ -589,7 +589,7 @@ def run_heavy(args: argparse.Namespace, evidence: bool) -> None:
 SESSIONS = DATA / "sessions"
 HEARTBEAT_SECONDS = 30
 STATES = ("working", "waiting", "idle", "stopped", "ended")
-SCRIPT = Path(__file__).absolute()
+SCRIPT = str(Path(__file__).absolute()).replace(f"{HOME}/", "~/", 1)
 
 # Fixed text: it is part of the prompt, and a changing prompt defeats caching.
 MACHINE_RULES = f"""\
@@ -615,7 +615,7 @@ def read_session(path: Path) -> dict | None:
     try:
         session = json.loads(path.read_text())
         return session if isinstance(session, dict) and "updated" in session else None
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return None
 
 
@@ -754,7 +754,8 @@ def claude_changes(event: dict, old: dict) -> dict | None:
         recent = time.time() - old.get("updated", 0) < HEARTBEAT_SECONDS
         return None if recent else {"state": "working"}
     if name == "Stop":
-        return {"state": "working" if event.get("background_tasks") else "idle"}
+        pending = event.get("background_tasks") or event.get("session_crons")
+        return {"state": "working" if pending else "idle"}
     if name == "StopFailure":
         return {"state": "stopped", "error": event.get("error", "unknown error")}
     return {
@@ -765,16 +766,30 @@ def claude_changes(event: dict, old: dict) -> dict | None:
 
 
 def antigravity_changes(event: dict, old: dict) -> dict | None:
+    """Events of a subagent carry the id of its top-level conversation as root."""
     name = event["hookEventName"]
     if name == "PreInvocation":
         recent = time.time() - old.get("updated", 0) < HEARTBEAT_SECONDS
         if recent and old.get("state") == "working":
             return None
-        return {
-            "state": "working",
-            "request": str(event.get("lastUserInput", ""))[:100],
-        }
-    return {"SessionStart": {"state": "idle"}, "Stop": {"state": "idle"}}.get(name)
+        changes = {"state": "working", "error": None}
+        if not in_subagent(event):
+            changes["request"] = str(event.get("lastUserInput", ""))[:100]
+        return changes
+    if name == "Stop" and not in_subagent(event):
+        if event.get("terminationReason") == "ERROR":
+            return {"state": "stopped", "error": event.get("error") or "unknown error"}
+        return {"state": "idle" if event.get("fullyIdle", True) else "working"}
+    return (
+        {"state": "idle"} if name == "SessionStart" and not in_subagent(event) else None
+    )
+
+
+def in_subagent(event: dict) -> bool:
+    return (
+        event.get("rootConversationId", event["conversationId"])
+        != event["conversationId"]
+    )
 
 
 def opencode_changes(event: dict, old: dict) -> dict | None:
@@ -792,19 +807,34 @@ def opencode_changes(event: dict, old: dict) -> dict | None:
     return changes | ({"request": event["title"][:100]} if event.get("title") else {})
 
 
-def handle_hook(harness: str, event: dict) -> None:
-    antigravity = harness == "antigravity"
-    name = event["hookEventName" if antigravity else "hook_event_name"]
-    if antigravity:
-        started = {"injectSteps": [{"systemMessage": SESSION_RULES}]}
-        print(json.dumps(started if name == "SessionStart" else {}))
-    elif name in ("SessionStart", "SubagentStart"):
-        text = SESSION_RULES if name == "SessionStart" else MACHINE_RULES
+def hook_output(harness: str, event: dict) -> str:
+    """What the harness wants to read: the rules at a start, else nothing."""
+    if harness == "claude":
+        name = event["hook_event_name"]
+        text = {"SessionStart": SESSION_RULES, "SubagentStart": MACHINE_RULES}.get(name)
         output = {"hookEventName": name, "additionalContext": text}
-        print(json.dumps({"hookSpecificOutput": output}))
-    elif name == "context":
-        print(MACHINE_RULES)
-    # A subagent of Antigravity reports under its own id; count it as its root.
+        return json.dumps({"hookSpecificOutput": output}) if text else ""
+    if harness == "antigravity":
+        # Injected steps stay in the conversation, so inject once per agent. No
+        # event marks the start of a subagent; its first model call comes closest.
+        name, text = event["hookEventName"], None
+        if name == "SessionStart":
+            text = MACHINE_RULES if in_subagent(event) else SESSION_RULES
+        elif (
+            name == "PreInvocation"
+            and in_subagent(event)
+            and event.get("invocationNum") == 0
+        ):
+            text = MACHINE_RULES
+        steps = [{"systemMessage": {"systemMessage": text}}]
+        return json.dumps({"injectSteps": steps} if text else {})
+    return MACHINE_RULES if event["hook_event_name"] == "context" else ""
+
+
+def handle_hook(harness: str, event: dict) -> None:
+    output = hook_output(harness, event)
+    if output:
+        print(output, flush=True)
     session = (
         event.get("rootConversationId")
         or event.get("conversationId")

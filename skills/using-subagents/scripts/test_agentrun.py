@@ -488,7 +488,9 @@ class SessionTests(AgentRunTestCase):
         self.hook("UserPromptSubmit", prompt="go")
         self.hook("Stop", background_tasks=[{"id": "x"}])
         self.assertIn("working", self.line("acme--demo"))
-        self.hook("Stop", background_tasks=[])
+        self.hook("Stop", background_tasks=[], session_crons=[{"id": "wakeup"}])
+        self.assertIn("working", self.line("acme--demo"))
+        self.hook("Stop", background_tasks=[], session_crons=[])
         self.assertIn("idle", self.line("acme--demo"))
 
     def test_a_failed_turn_shows_the_error(self):
@@ -564,17 +566,45 @@ class SessionTests(AgentRunTestCase):
             self.assertEqual(output["hookEventName"], event)
             self.assertIn(f"{SCRIPT} heavy --", output["additionalContext"])
 
-    def test_antigravity_hooks_answer_in_their_own_format(self):
-        start = self.hook(
-            "", "antigravity", hookEventName="SessionStart", conversationId="root"
+    def antigravity(self, event: str, conversation: str = "root", **payload):
+        body = {
+            "hookEventName": event,
+            "conversationId": conversation,
+            "rootConversationId": "root",
+            **payload,
+        }
+        return json.loads(self.hook("", "antigravity", **body))
+
+    def test_antigravity_agents_and_subagents_learn_the_machine_rules(self):
+        def text(output: dict) -> str:
+            return output["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+        self.assertIn("heavy --", text(self.antigravity("SessionStart")))
+        self.assertIn(
+            "heavy --",
+            text(self.antigravity("PreInvocation", "child", invocationNum=0)),
         )
-        self.assertIn("heavy --", json.loads(start)["injectSteps"][0]["systemMessage"])
-        ids = {"conversationId": "child", "rootConversationId": "root"}
-        for event in ("PreInvocation", "Stop"):
-            self.assertEqual(
-                self.hook("", "antigravity", hookEventName=event, **ids), "{}\n"
+        for conversation, number in (("root", 0), ("child", 1)):
+            output = self.antigravity(
+                "PreInvocation", conversation, invocationNum=number
             )
-        self.assertIn("idle", self.line("antigravity"))
+            self.assertEqual(output, {})
+
+    def test_antigravity_session_is_idle_when_all_its_work_is_done(self):
+        self.antigravity(
+            "PreInvocation", lastUserInput="Fix the export", invocationNum=0
+        )
+        self.assertIn("working", self.line("Fix the export"))
+        self.assertEqual(self.antigravity("Stop", "child", fullyIdle=True), {})
+        self.assertIn("working", self.line("Fix the export"))
+        self.antigravity("Stop", fullyIdle=False)
+        self.assertIn("working", self.line("Fix the export"))
+        self.antigravity("Stop", fullyIdle=True)
+        self.assertIn("idle", self.line("Fix the export"))
+        self.antigravity(
+            "Stop", fullyIdle=True, terminationReason="ERROR", error="quota"
+        )
+        self.assertIn("quota", self.line("stopped"))
 
     def test_opencode_events_and_context(self):
         self.assertIn("heavy --", self.hook("context", "opencode"))

@@ -6,3 +6,7 @@ dependencies = [
     "questionary>=2.1.1",
     "rich>=15.0.0",
 ]
+
+# Skill scripts run with whatever Python the project at hand provides.
+[tool.ruff.per-file-target-version]
+"skills/**/*.py" = "py310"
