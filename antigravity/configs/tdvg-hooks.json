@@ -1,0 +1,25 @@
+{
+  "agent-runs": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook antigravity 2>/dev/null || true",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook antigravity 2>/dev/null || true",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook antigravity 2>/dev/null || true",
+        "timeout": 10
+      }
+    ]
+  }
+}

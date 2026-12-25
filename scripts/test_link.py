@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -283,6 +284,7 @@ class ProductionTargetTests(unittest.TestCase):
             {
                 "tdvg-settings.json": gemini / "antigravity-cli" / "settings.json",
                 "tdvg-mcp.json": gemini / "config" / "mcp_config.json",
+                "tdvg-hooks.json": gemini / "config" / "hooks.json",
             },
         )
 
@@ -292,6 +294,41 @@ SETTINGS = {
     "permissions": {"ask": ["Bash(rm *)"], "deny": ["Read(**/.env)", "Agent(claude)"]},
 }
 MCP = {"mcpServers": {"context7": {"type": "http", "url": "https://mcp.example/mcp"}}}
+
+
+class RepoHooksTests(unittest.TestCase):
+    """The hooks we ship must survive a missing script: a non-zero exit of a
+    hook can block the agent."""
+
+    def commands(self, value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "command":
+                    yield item
+                else:
+                    yield from self.commands(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from self.commands(item)
+
+    def test_hook_commands_succeed_without_the_script(self):
+        for harness, name, key in (
+            ("claude", "tdvg-settings.json", "hooks"),
+            ("antigravity", "tdvg-hooks.json", "agent-runs"),
+        ):
+            config = json.loads(
+                (link.REPO_ROOT / harness / "configs" / name).read_text()
+            )
+            commands = set(self.commands(config[key]))
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as home:
+                self.assertEqual(len(commands), 1)
+                result = subprocess.run(
+                    ["sh", "-c", commands.pop()],
+                    env={"PATH": os.environ["PATH"], "HOME": home},
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
 
 
 def decide(answer):

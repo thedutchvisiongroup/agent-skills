@@ -44,9 +44,10 @@ Four kinds of things are synced:
    `<repo>/antigravity/configs/` is JSON-merged with the same rules (see
    ANTIGRAVITY_MERGE_FILE_MAP: `tdvg-settings.json` →
    `~/.gemini/antigravity-cli/settings.json`, which agy rewrites at startup,
-   and `tdvg-mcp.json` → `~/.gemini/config/mcp_config.json`, managed via
-   `/mcp`). `--antigravity=` takes keys like `antigravity/AGENTS.md`;
-   `--skip-antigravity` skips them all.
+   `tdvg-mcp.json` → `~/.gemini/config/mcp_config.json`, managed via `/mcp`,
+   and `tdvg-hooks.json` → `~/.gemini/config/hooks.json`). `--antigravity=`
+   takes keys like `antigravity/AGENTS.md`; `--skip-antigravity` skips them
+   all.
 
 `unlink` without filters removes everything tracked. With any filter it only
 touches the categories whose own flag is given: skill links with `--skills=` /
@@ -133,6 +134,7 @@ ANTIGRAVITY_SETTINGS_FILE = HOME / ".gemini" / "antigravity-cli" / "settings.jso
 ANTIGRAVITY_MERGE_FILE_MAP: dict[str, Path] = {
     "tdvg-settings.json": ANTIGRAVITY_SETTINGS_FILE,
     "tdvg-mcp.json": ANTIGRAVITY_TARGET_DIR / "mcp_config.json",
+    "tdvg-hooks.json": ANTIGRAVITY_TARGET_DIR / "hooks.json",
 }
 
 # Keys in a TDVG merge file that describe the file itself, not user config.
