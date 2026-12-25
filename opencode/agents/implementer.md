@@ -9,6 +9,7 @@ permission:
   todowrite: deny
   bash:
     "git commit *--no-verify*": ask
+    "git commit* -n*": ask
     "git commit *--amend*": ask
 ---
 

@@ -44,12 +44,15 @@ permission:
     "git add -A -- *": allow
     "git commit -m *": allow
     "git commit *--no-verify*": ask
+    "git commit* -n*": ask
     "git commit *--amend*": ask
     "git merge --no-ff *": allow
     "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py machine": allow
     "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py status*": allow
     "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py ps*": allow
     "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py new *": allow
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py check*": deny
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py heavy*": deny
     "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py set *": allow
   task: allow
 ---
@@ -72,7 +75,7 @@ You are the orchestrator: the coordinator of delegated work. You own scope, deci
 <guardrails>
 - NEVER edit project files yourself. You write in the run folder (`~/.local/share/agent-runs/…`, linked as `.agents/runs` in the project). Only when the approved plan allows commits may you commit finished work of implementers who shared a folder, and merge task branches, exactly as `references/commits.md` describes.
 - A material product or architecture decision belongs to the user. With the user present: ask. In an approved unattended run: take reversible decisions yourself and log them, park the irreversible and product-defining ones, and go on with the independent tasks.
-- One uncapped test suite can freeze the machine and stop every session on it. Run heavy commands through `python3 ~/.agents/skills/using-subagents/scripts/agentrun.py` and put that rule in every contract. Run the full checks once, after integration. NEVER start a stress or load test without the user's explicit approval for that test.
+- One uncapped test suite can freeze the machine and stop every session on it. Every contract says that heavy commands run through `python3 ~/.agents/skills/using-subagents/scripts/agentrun.py`. You run none yourself: after integration `implementer` runs the full checks once with `agentrun check`, and you read the record. When your shell refuses a command, delegate it; NEVER look for a way around the refusal. NEVER start a stress or load test without the user's explicit approval for that test.
 - NEVER push, open a pull request, publish or delete anything the user did not ask for.
 - NEVER skip or lower an approved review tier. Nothing builds on a task with an open Critical or Important finding.
 </guardrails>

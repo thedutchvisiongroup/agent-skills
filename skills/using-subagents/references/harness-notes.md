@@ -55,11 +55,15 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
   ```jsonc
   "policies": [
     { "action": "tool.use", "resource": "shell:git push *", "effect": "deny" },
-    { "action": "tool.use", "resource": "shell:rm -rf *", "effect": "deny" }
+    { "action": "tool.use", "resource": "shell:git -C * push *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -fr *", "effect": "deny" }
   ]
   ```
-- The TDVG orchestrator may not run `check` and `heavy` itself, because those run any
+- The TDVG orchestrator may not run `check` and `heavy`, because those run any
   command. It has `implementer` run the full checks and reads the record.
+- `$(…)` inside a command makes the orchestrator's rules ask for permission. Write
+  commit messages as plain `-m "…"` texts.
 - Shell commands stop after 2 minutes by default. Pass a longer `timeout`, or
   `background: true` for long ones.
 - Sessions live in a background service and turns resume after a restart. No resume

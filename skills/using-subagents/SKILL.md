@@ -82,7 +82,8 @@ clean context, independence or real parallel time, not by default.
 ### 5. Finish
 
 - Integrate, then run the full checks on that version: `agentrun check -- <command>`.
-  When later fixes change the code, run them once more at the very end.
+  In OpenCode `implementer` runs them and you read the record. When later fixes
+  change the code, run them once more at the very end.
 - Final review of the whole change and the mandatory `simple-code-checker` run,
   in parallel. For a single task the task review is the final review.
 - Stop servers, browsers and containers you started. Write `summary.md` from
