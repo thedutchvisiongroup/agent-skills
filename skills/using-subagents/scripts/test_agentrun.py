@@ -320,7 +320,7 @@ class HeavyCommandTests(AgentRunTestCase):
 
     def test_a_nested_clone_is_never_vouched_for(self):
         self.make_repo("demo/tools/nested")
-        self.ok("check", "--", *self.count_run)
+        self.assertIn("no record", self.ok("check", "--", *self.count_run))
         self.ok("check", "--", *self.count_run)
         self.assertEqual(self.runs(), 2)
 

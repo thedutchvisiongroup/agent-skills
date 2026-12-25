@@ -61,7 +61,8 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
   ]
   ```
 - The TDVG orchestrator may not run `check` and `heavy`, because those run any
-  command. It has `implementer` run the full checks and reads the record.
+  command. It has `implementer` run all tests, also after a merge, and reads the
+  record.
 - `$(…)` inside a command makes the orchestrator's rules ask for permission. Write
   commit messages as plain `-m "…"` texts.
 - Shell commands stop after 2 minutes by default. Pass a longer `timeout`, or

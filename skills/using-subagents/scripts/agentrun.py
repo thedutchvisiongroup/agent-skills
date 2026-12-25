@@ -617,6 +617,11 @@ def cmd_heavy(args: argparse.Namespace) -> None:
     print(f"log: {log}")
     if tree:
         print(f"record: {record_path(tree)}")
+    elif evidence:
+        print(
+            "no record, so nothing to reuse: this is no Git repository, a submodule "
+            "has uncommitted work, or an unignored clone or worktree lies inside it"
+        )
     raise SystemExit(code)
 
 

@@ -41,7 +41,8 @@ conflicts, waiting and rework.
 
 A worktree is a fresh checkout. Dependencies, `.env` files, database names and
 ports must be set up per worktree, so plan that or stay with one writer. Create it
-from the branch of this run, not from the default branch, and one at a time.
+from the branch of this run, not from the default branch, and one at a time. Put it
+outside the repository or in an ignored folder, or `agentrun check` records nothing.
 
 ## What breaks when agents share a folder
 
