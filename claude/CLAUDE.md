@@ -16,7 +16,8 @@ via the Skill tool and follow it. Not needed for purely non-technical work.
   via `AskUserQuestion` and keep asking in multiple rounds until no doubt
   remains. Asking too much is always better than guessing even one thing.
 - Never make a material decision (architecture, product behaviour, scope,
-  guarantees) on an assumption.
+  guarantees) on an assumption. The only exception is an approved unattended
+  run (see "Shared machine and long runs").
 
 ## Minimize your own cost, always
 
@@ -46,15 +47,39 @@ every non-trivial task, propose one route and wait for the user's choice
 TDVG subagents: `implementer` (tests and source through Red-Green-Refactor)
 and the advisory reviewers `code-reviewer`, `tdd-expert`,
 `security-reviewer`, `ui-reviewer` and `simple-code-checker`. After delegated
-implementation, schedule independent review by `code-reviewer` and
-`tdd-expert`, plus `security-reviewer` for auth, payments, PII,
-crypto/secrets, uploads/external input, dependencies or security-relevant
-configuration. For visible UI changes you may add the optional, visual-only
-`ui-reviewer` (needs screenshots or a browser). `simple-code-checker` is
-optional per phase, but every delegated implementation (routes 2 and 3) ends
-with one mandatory run over all written work; present its findings to the
-user, who decides which go to `implementer`. Subagents cannot ask the user;
-you own all user contact.
+implementation, schedule independent review by risk, in tiers the user
+approves with the plan: one `code-reviewer` for code and tests together when
+the change is small and low-risk; `code-reviewer` and `tdd-expert` side by
+side for normal work; plus `security-reviewer`, whatever the size, for auth,
+payments, PII, crypto/secrets, uploads/external input, dependencies or
+security-relevant configuration. For visible UI changes you may add the
+optional, visual-only `ui-reviewer` (needs screenshots or a browser).
+`simple-code-checker` is optional per task, but every delegated implementation
+(routes 2 and 3) ends with one mandatory run over all written work; present
+its findings to the user, who decides which go to `implementer`. Subagents
+cannot ask the user; you own all user contact.
+
+## Shared machine and long runs
+
+- Several agent sessions share this machine; when memory runs out, all of them
+  lose their work. Run full test suites, builds, browsers and other heavy
+  commands through `agentrun`: `python3 ~/.agents/skills/using-subagents/scripts/agentrun.py check -- <command>`
+  for tests, lint and types, `heavy -- <command>` for the rest. Focused tests
+  of a few seconds can run directly.
+- Never start a stress, load or soak test without the user's explicit approval
+  for that test.
+- `agentrun ps` shows what other sessions do, `agentrun machine` what the
+  machine can take. For work of more than a few minutes, tell the others with
+  `agentrun set --goal "…" --eta 90m`.
+- Reports, logs and screenshots of agents go in the run folder from
+  `agentrun new <slug>`, never in the repository.
+- **Unattended runs.** When the user leaves you to work alone, follow
+  `references/unattended-runs.md` of the `using-subagents` skill. Ask your
+  questions before the user leaves. After that, take reversible decisions
+  yourself and log them, park irreversible and product-defining ones, and go on
+  with independent work. Apply only high-impact simplicity findings that
+  provably keep the behaviour, as a separate commit. Everything else in these
+  instructions still holds.
 
 ## Working style
 
@@ -111,7 +136,10 @@ through Just.
   changes. Branch names are always in lowercase. The types must match the types 
   of the Conventional Commit standard. 
 - Never commit on your own: when work is done, propose a commit message and
-  ask whether to commit.
+  ask whether to commit. Exception: the user approved commits for this run
+  together with the plan. Then follow `references/commits.md` of the
+  `using-subagents` skill: finished work, own files with explicit paths, on a
+  feature branch.
 - Never push, force-push, open or merge PRs, or delete branches without an
   explicit request. Use `gh`; PR titles follow Conventional Commits.
 - Conventional Commits in English: `type(scope): subject`, imperative,

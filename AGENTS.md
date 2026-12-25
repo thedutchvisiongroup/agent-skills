@@ -21,16 +21,19 @@ een nieuwe sessie.
 | `opencode/configs/tdvg-standards.json` | Overschrijfbare TDVG-defaults | `~/.config/opencode/config.json` |
 | `opencode/configs/tdvg-required.json` | Afgedwongen managed settings (`plan` en `general` uitgeschakeld; `compaction`/`summary`/`title` + `small_model` op `openrouter/z-ai/glm-5.3-flash`) | `/etc/opencode/opencode.jsonc` (root vereist) |
 | `opencode/plugins/usage-tracking.ts` + `opencode/plugins/usage-tracking/*` | Usage-tracking plugin (real-time gebruik/kosten-telemetrie; het platte entry-bestand is vereist voor auto-discovery) | `~/.config/opencode/plugins/` (per bestand) |
+| `opencode/plugins/agent-runs.ts` | Agent-runs plugin: geeft elke agent de machineregels mee en houdt de sessiestatus bij voor `agentrun ps` (test ernaast: `bun test opencode/plugins/agent-runs.test.ts`) | `~/.config/opencode/plugins/` |
 | `opencode/command/usage-status.md` | `/usage-status` slash-commando (status van de usage-tracking plugin) | `~/.config/opencode/command/` (per bestand) |
 | `opencode/<alles anders>` | Toekomstige OpenCode-content (themes, ...) | `~/.config/opencode/` 1-op-1 per bestand |
 | `claude/CLAUDE.md` | Claude Code user-instructies | `~/.claude/CLAUDE.md` (symlink) |
 | `claude/agents/*.md` | Claude Code subagents (frontmatter + body = system prompt) | `~/.claude/agents/` (per bestand) |
-| `claude/configs/tdvg-settings.json` | Claude Code permissies (ask/deny, TDVG-keys) | `~/.claude/settings.json` (JSON-merge) |
+| `claude/configs/tdvg-settings.json` | Claude Code permissies (allow/ask/deny), geheugenlimiet per sessie en de `agentrun`-hooks | `~/.claude/settings.json` (JSON-merge) |
 | `claude/configs/tdvg-mcp.json` | Claude Code MCP-servers (context7, deepwiki) | `~/.claude.json` → `mcpServers` (JSON-merge) |
 | `antigravity/AGENTS.md` | Antigravity CLI globale regels (Antigravity-versie van `claude/CLAUDE.md`) | `~/.gemini/config/AGENTS.md` (symlink) |
 | `antigravity/agents/*.md` | Antigravity custom agents (frontmatter + body = system prompt) | `~/.gemini/config/agents/` (per bestand) |
 | `antigravity/configs/tdvg-settings.json` | Antigravity CLI permissies (deny-regels) | `~/.gemini/antigravity-cli/settings.json` (JSON-merge) |
+| `antigravity/configs/tdvg-hooks.json` | Antigravity CLI: de `agentrun`-hooks | `~/.gemini/config/hooks.json` (JSON-merge) |
 | `antigravity/configs/tdvg-mcp.json` | Antigravity MCP-servers (context7, deepwiki) | `~/.gemini/config/mcp_config.json` (JSON-merge) |
+| `skills/using-subagents/scripts/agentrun.py` | Geheugenlimiet en wachtrij voor zware commando's, runmappen en sessieoverzicht (zie README, "Agent-runs") | via de skill |
 | `scripts/link.py` | Het sync-script | — |
 
 > Let op met versie-afhankelijke config-keys: OpenCode valideert streng en
@@ -58,8 +61,15 @@ een nieuwe sessie.
   elk bestand wordt JSON-merged naar het doel uit `MERGE_FILE_MAP` in
   `scripts/link.py`. Nieuwe config-bestanden vereisen dus een regel in die map.
 - **`antigravity/configs/` is gereserveerd**: idem, met een eigen merge-map in
-  `scripts/link.py` (dezelfde bestandsnamen als in `claude/configs/`, andere
-  doelen).
+  `scripts/link.py` (eigen doelen; bestandsnamen overlappen met
+  `claude/configs/`).
+- **`agentrun.py` draait buiten Devbox en uv**, op de Python van de machine:
+  alleen de standaardbibliotheek, geschikt voor Python 3.10 en hoger. Hooks en
+  plugin mogen een sessie nooit laten falen. Test met `python3 -m unittest
+  test_agentrun` in de scripts-map van de skill.
+- **Agent-runs staan buiten de repo**: rapporten, logs en screenshots van
+  agents horen in `~/.local/share/agent-runs/` (`.agents/runs` is een link
+  daarheen en blijft buiten Git).
 - **Persoonlijke laag is heilig**: `~/.config/opencode/opencode.jsonc` (en
   `plugins/`, `node_modules/`, `package*.json` aldaar) worden nooit door de
   sync aangeraakt. **Uitzondering (Claude Code):** `link.py` merget alleen de
@@ -67,7 +77,7 @@ een nieuwe sessie.
   `~/.claude.json` (backup, interactieve conflicten, omkeerbaar via `unlink`)
   en raakt verder niets in die bestanden aan. **Idem (Antigravity CLI):** de
   TDVG-keys uit `antigravity/configs/` in
-  `~/.gemini/antigravity-cli/settings.json` en
+  `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json` en
   `~/.gemini/config/mcp_config.json`.
 - **Nooit secrets in de repo**: API-keys/tokens/MCP-credentials horen in de
   persoonlijke `opencode.jsonc`, nooit in `opencode/` of `skills/`.
@@ -98,12 +108,14 @@ uv run scripts/link.py list     # harnesses, skills en items tonen
 
 ## Gedragsregels voor agents in deze repo
 
-- Custom orchestrator blijft coordinator: alle implementaties/fixes gaan naar `implementer`, nooit naar uitgeschakelde `general`. Implementer bezit tests én broncode via Red–Green–Refactor, erft het model en start geen eigen subagents of automatische commits.
+- Custom orchestrator blijft coordinator: alle implementaties/fixes gaan naar `implementer`, nooit naar uitgeschakelde `general`. Implementer bezit tests én broncode via Red–Green–Refactor, erft het model en start geen eigen subagents. Hij commit alleen eigen bestanden, en alleen als de gebruiker dat per run met het plan heeft goedgekeurd; nooit pushen.
 - In Claude Code is het hoofdgesprek de coordinator (de orchestrator is daar nog niet geporteerd); dezelfde regels gelden: implementatie via `implementer`, reviews onafhankelijk en achteraf.
 - In de Antigravity CLI is `orchestrator` een hoofdagent (te kiezen via `/agents`); zonder gekozen agent is het hoofdgesprek de coordinator. Implementatie gaat nooit naar de ingebouwde `self`, ad-hoc `define_subagent`-agents of `/swarm`/`/boost`/`/teamwork`, tenzij de gebruiker daar expliciet om vraagt.
-- Iedere fase/batch met Definition of Done krijgt achteraf onafhankelijke code- en TDD-review, plus security waar relevant. Voor zichtbare UI-wijzigingen kan de coordinator optioneel de puur visuele `ui-reviewer` inplannen (vereist screenshots of browser; vervangt geen andere review). `simple-code-checker` is optioneel per fase, maar elke gedelegeerde implementatie eindigt met één verplichte run over al het geschreven werk; de gebruiker beslist per bevinding, en zonder de agent is het BLOCKED. Afhankelijke fases wachten op vereiste verdicts/opgeloste blockers. Nieuwe-test- en TDD-reviewuitzonderingen vereisen elk afzonderlijk vooraf expliciet akkoord en alternatieve checks.
+- Iedere taak krijgt achteraf onafhankelijke review naar risico, in niveaus die de gebruiker met het plan goedkeurt: licht (één `code-reviewer` voor code en tests), standaard (`code-reviewer` en `tdd-expert` naast elkaar) of gevoelig (plus `security-reviewer`). Alle stoelen beoordelen tegelijk dezelfde bevroren versie. Voor zichtbare UI-wijzigingen kan de coordinator optioneel de puur visuele `ui-reviewer` inplannen (vereist screenshots of browser; vervangt geen andere review). `simple-code-checker` is optioneel per taak, maar elke gedelegeerde implementatie eindigt met één verplichte run over al het geschreven werk; de gebruiker beslist per bevinding, en zonder de agent is het BLOCKED. In een goedgekeurde run zonder toezicht worden alleen bevindingen met veel effect en aantoonbaar gelijk gedrag toegepast, in een aparte commit. Afhankelijke taken wachten op vereiste verdicts/opgeloste blockers. Nieuwe-test- en TDD-reviewuitzonderingen vereisen elk afzonderlijk vooraf expliciet akkoord en alternatieve checks.
 - Gedelegeerde TDD-expert is advisory-only en wijzigt tests noch broncode; fixes gaan via coordinator naar implementer. Direct aangeroepen mag hij tests schrijven/verbeteren, nooit broncode. Geplande reviewstoelen worden niet dubbel genest gestart.
-- Bewijshergebruik vereist passende scope, revisie/fingerprint, commando's/resultaten, versies en omgeving. Reviewers beoordelen zelfstandig; gaps/veroudering/twijfel vragen gerichte verificatie. Iedere agent levert zijn benoemde rapport in de goedgekeurde runmap.
+- De volledige testsuite draait één keer per versie, door de coordinator na integratie. Reviewers lezen het vastgelegde bewijs (`agentrun check`), draaien hooguit de ene test die een twijfel beslecht en beoordelen zelfstandig. Iedere agent levert zijn benoemde rapport met `status:`-veld in de runmap.
+- Zware commando's lopen via `agentrun` (geheugenlimiet, één tegelijk per machine). Stress- en loadtests alleen met expliciet akkoord voor die test.
+- Zonder toezicht: omkeerbare keuzes neemt de coordinator zelf en logt hij, onomkeerbare en productbepalende keuzes parkeert hij, en hij gaat door met onafhankelijk werk.
 - Wijzig nooit iets aan de persoonlijke laag van de gebruiker buiten deze repo, behalve de gedocumenteerde Claude- en Antigravity-merge hierboven.
 - Na het wijzigen van `scripts/link.py`: draai `uv run scripts/link.py status`
   en `uv run scripts/link.py list` ter verificatie.

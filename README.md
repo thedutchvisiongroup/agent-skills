@@ -95,6 +95,27 @@ De aparte tabellen **Claude sync status** en **Antigravity sync status** tonen p
 5. Maakt de symlink aan (of voert bij `claude/configs/` en `antigravity/configs/` een JSON-merge uit) en houdt dat bij in `scripts/.link-state.json`.
 6. Items met een managed target (`/etc/opencode/`) vereisen root; zonder root worden ze netjes overgeslagen met een waarschuwing.
 
+## Agent-runs: geheugenlimiet, runmap en overzicht
+
+Meerdere agentsessies delen één machine, soms een hele nacht zonder toezicht. Het script `skills/using-subagents/scripts/agentrun.py` (alleen Python ≥ 3.10, geen dependencies) zorgt dat ze elkaar en de machine niet onderuit halen, en dat ze op één plek en in één vorm rapporteren.
+
+```bash
+alias agentrun='python3 ~/.agents/skills/using-subagents/scripts/agentrun.py'
+
+agentrun machine                  # wat kan deze machine nu aan?
+agentrun check -- npm test        # tests/lint/types: geheugenlimiet, wachtrij, hergebruikt een geslaagde run van dezelfde code
+agentrun heavy -- npm run build   # builds, browsers en ander zwaar werk: zelfde limiet, draait altijd
+agentrun new csv-export           # maakt een runmap buiten de repo
+agentrun status                   # stand van de taken in de laatste run
+agentrun ps                       # alle sessies op alle gesynchroniseerde machines, plus de wachtrij
+```
+
+- **Geheugenlimiet** — zware commando's krijgen samen hooguit 65% van het RAM en laten altijd 15% vrij. Wie eroverheen gaat, wordt zelf gestopt; de machine en andere sessies draaien door. Er loopt één zwaar commando tegelijk per machine. Vereist Linux met systemd en cgroup v2; waar de limiet niet kan worden afgedwongen, weigert het script het commando. Aanpassen per machine in `~/.config/agent-runs/config.json`: `{ "heavy_percent": 65, "free_percent": 15 }`.
+- **Containers vallen erbuiten** — Docker draait onder een eigen daemon. Geef services in Compose een `mem_limit`; `agentrun machine` telt de containers zonder limiet.
+- **Runmap** — alles staat in `~/.local/share/agent-runs/`: per project de runs (plan, besluiten, rapporten, reviews, samenvatting) en het testbewijs, per machine de sessiestatus. In een project is `.agents/runs` een link daarheen, die buiten Git blijft. Het formaat staat in `skills/using-subagents/references/run-contract.md`.
+- **Synchroniseren** — de map is conflictvrij opgezet: runs en sessies hebben de machinenaam in hun pad en elk bestand heeft één schrijver. Synchroniseer `~/.local/share/agent-runs/` bijvoorbeeld met Mutagen in `two-way-safe`. Locks staan er bewust buiten, in `~/.local/state/agent-runs/`. Zet geen secrets of persoonsgegevens in rapporten.
+- **Automatisch** — hooks (Claude Code, Antigravity) en een plugin (OpenCode) geven elke agent de machineregels mee en houden de sessiestatus bij. Doel, verwachte eindtijd en benodigdheden vult de agent zelf in met `agentrun set`. Zonder doel toont `ps` de sessietitel of de eerste regel van je opdracht.
+
 ## OpenCode-configuratie
 
 Naast skills synchroniseert de repo ook OpenCode-specifieke configuratie. De map `opencode/` wordt **per bestand** gesymlinkt naar `~/.config/opencode/` — met één uitzondering: de gereserveerde submap `opencode/configs/` wordt niet 1-op-1 gekopieerd, maar heeft een vaste doel-mapping.
@@ -129,23 +150,40 @@ De map `opencode/agents/` bevat custom agents (markdown met YAML-frontmatter; de
 
 | Agent | Rolskill (altijd eerst) | Rol |
 | ----- | ---------------------- | --- |
-| `orchestrator` | `using-subagents` | Primary coordinator: expliciet plan/runmapakkoord, alle uitvoering naar implementer, verplichte code- en achteraf-testreview per fase/batch. Implementeert zelf geen projectbestanden. |
-| `implementer` | `test-driven-development` | Schrijft tests én broncode via Red–Green–Refactor, verifieert en levert één bewijsrapport. Geen eigen subagents, gebruikersvragen of automatische commits; model erft van de aanroeper. |
-| `code-reviewer` | `code-review` | Advisory-only: verifieert checkbewijs, onderzoekt twijfel gericht en beoordeelt logica/design zelfstandig. Test-/securitysignalen gaan tijdens orchestration naar coordinator. |
-| `security-reviewer` | `security-review` | Advisory-only security review (dataflow, 11 vulnerability classes, verplicht online onderzoek). Fixt nooit. Kwaliteitsissues → `code-reviewer`. |
-| `tdd-expert` | `test-driven-development` | Verplichte onafhankelijke achteraf-testreview per fase/batch. Gedelegeerd review-only; direct aangeroepen mag hij tests schrijven/verbeteren, nooit productiecode. |
+| `orchestrator` | `using-subagents` | Primary coordinator: expliciet akkoord op het plan, alle uitvoering naar implementer, review naar risico. Neemt zonder toezicht omkeerbare besluiten zelf en parkeert de rest. Wijzigt zelf geen projectbestanden. |
+| `implementer` | `test-driven-development` | Schrijft tests én broncode via Red–Green–Refactor, verifieert en levert één bewijsrapport. Geen eigen subagents, gebruikersvragen of pushes; commit alleen eigen bestanden als het plan dat toestaat. Model erft van de aanroeper. |
+| `code-reviewer` | `code-review` | Advisory-only: leest checkbewijs, onderzoekt twijfel gericht en beoordeelt logica/design zelfstandig. Beoordeelt in het lichte reviewniveau ook de tests. Test-/securitysignalen gaan tijdens orchestration naar coordinator. |
+| `security-reviewer` | `security-review` | Advisory-only security review (dataflow, 11 vulnerability classes, online onderzoek waar het oordeel ervan afhangt). Fixt nooit. Kwaliteitsissues → `code-reviewer`. |
+| `tdd-expert` | `test-driven-development` | Onafhankelijke testreview achteraf, in de reviewniveaus standaard en gevoelig. Gedelegeerd review-only; direct aangeroepen mag hij tests schrijven/verbeteren, nooit productiecode. |
 | `ui-reviewer` | `ui-ux-expertise` | Optionele, puur visuele review van gerenderde UI (screenshots of browser) tegen brief, mode en craft floor. Beoordeelt nooit code; zonder visueel bewijs BLOCKED. De coordinator beslist of hij wordt ingezet. |
-| `simple-code-checker` | `writing-simple-code` | Advisory-only: onderzoekt of de wijzigingen simpeler kunnen met behoud van al het vereiste gedrag en alle garanties. Optioneel per fase/batch, verplicht één keer aan het eind van elke gedelegeerde implementatie over al het geschreven werk. Bevindingen zijn adviezen; de gebruiker beslist. Wijzigt nooit code. |
+| `simple-code-checker` | `writing-simple-code` | Advisory-only: onderzoekt of de wijzigingen simpeler kunnen met behoud van al het vereiste gedrag en alle garanties. Optioneel per taak, verplicht één keer aan het eind van elke gedelegeerde implementatie over al het geschreven werk. Bevindingen zijn adviezen; de gebruiker beslist. Wijzigt nooit code. |
 
 Alle zeven gebruiken `temperature: 0.1`. Orchestrator is `primary`, implementer `subagent`, de vijf specialisten `all`. Engelse XML-prompts laden eerst hun rolskill, dan `writing-simple-code` (behalve de puur visuele `ui-reviewer`); dynamische eisen staan in delegation contracts.
 
-**Per fase/batch:** goedgekeurd plan → implementer (tests + broncode, Red–Green–Refactor) → onafhankelijke code- en TDD-review, plus security waar relevant en optioneel visuele UI-review en simplicity-review → fixes bij dezelfde implementer → vereiste herbeoordeling → afhankelijke fase. Elke gedelegeerde implementatie eindigt met één verplichte `simple-code-checker`-run over al het geschreven werk; de gebruiker beslist welke bevindingen worden opgepakt. Parallelle reviews vereisen stabiele inputs, aparte rapporten en checks zonder conflicterende mutable state.
+**Per taak:** goedgekeurd plan → implementer (tests + broncode, Red–Green–Refactor) → onafhankelijke review naar risico → één fixronde bij dezelfde implementer → gerichte herbeoordeling → taken die erop wachten. Een taak start zodra zijn afhankelijkheden klaar zijn. Elke gedelegeerde implementatie eindigt met één verplichte `simple-code-checker`-run over al het geschreven werk; de gebruiker beslist welke bevindingen worden opgepakt. In een goedgekeurde run zonder toezicht worden alleen bevindingen met veel effect en aantoonbaar gelijk gedrag toegepast, in een aparte commit.
 
-Uitzonderingen op nieuwe tests en op TDD-review zijn **afzonderlijke vooraf expliciet goedgekeurde besluiten**, met reden en alternatieve checks. Geen nieuwe tests betekent niet automatisch geen testreview. Gedelegeerde TDD-review wijzigt geen tests; fixes gaan naar implementer.
+| Reviewniveau | Voor | Reviewers |
+| --- | --- | --- |
+| Licht | Klein en afgebakend, laag risico | `code-reviewer` voor code en tests |
+| Standaard | Gewone features, refactors en fixes | `code-reviewer` en `tdd-expert`, tegelijk |
+| Gevoelig | Auth, betalingen, persoonsgegevens, crypto/secrets, uploads/externe input, dependencies, security-relevante configuratie | Standaard plus `security-reviewer` |
 
-Iedere agent schrijft zijn benoemde rapport in de goedgekeurde runmap. Bewijshergebruik vereist passende scope, revisie/fingerprint, commando's/resultaten, versies en omgeving; reviewers beoordelen zelfstandig en onderzoeken twijfel opnieuw. Implementers mogen dependencies alleen binnen expliciet goedgekeurde scope/permissions aanpassen of installeren; reviewers installeren niets. Tests worden niet afgezwakt voor Green; echte correcties vereisen specificatiegebonden redenen en onafhankelijke review.
+Het niveau staat per taak in het plan. Alle reviewers beoordelen dezelfde bevroren versie en schrijven elk een eigen rapport.
+
+Uitzonderingen op nieuwe tests, op testreview en een lager reviewniveau zijn **afzonderlijke vooraf expliciet goedgekeurde besluiten**, met reden en alternatieve checks. Geen nieuwe tests betekent niet automatisch geen testreview. Gedelegeerde TDD-review wijzigt geen tests; fixes gaan naar implementer.
+
+Iedere agent schrijft zijn benoemde rapport in de runmap (zie [Agent-runs](#agent-runs-geheugenlimiet-runmap-en-overzicht)). De volledige testsuite draait één keer per versie, na integratie; reviewers lezen dat bewijs, draaien hooguit de ene test die een twijfel beslecht en beoordelen zelfstandig. Implementers mogen dependencies alleen binnen expliciet goedgekeurde scope/permissions aanpassen of installeren; reviewers installeren niets. Tests worden niet afgezwakt voor Green; echte correcties vereisen specificatiegebonden redenen en onafhankelijke review.
 
 Na het linken van nieuwe/gewijzigde agent- of config-bestanden: **herstart OpenCode** — config wordt alleen bij opstarten geladen.
+
+### Agent-runs plugin
+
+`opencode/plugins/agent-runs.ts` geeft elke agent de machineregels mee en houdt de sessiestatus bij voor `agentrun ps`. Vereist OpenCode v2 en de gelinkte skill `using-subagents`; ontbreekt het script, dan doet de plugin niets.
+
+```bash
+uv run scripts/link.py link --skip-skills --opencode=opencode/plugins/agent-runs.ts
+devbox run -- bun test opencode/plugins/agent-runs.test.ts
+```
 
 ### Usage-tracking plugin
 
@@ -181,7 +219,7 @@ Naast OpenCode ondersteunt de repo ook Claude Code; beide blijven naast elkaar w
 | ---- | ---- | --------------- |
 | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` | Symlink. User-level instructies voor elk project: verplichte `writing-simple-code`, vragen bij twijfel, kostenregels, routekeuze (zelf / `implementer` / `using-subagents`), Devbox/Just-tooling, kwaliteit, conventional commits (scope `a > b`), veiligheid en secrets. |
 | `claude/agents/*.md` (`implementer`, `code-reviewer`, `security-reviewer`, `tdd-expert`, `ui-reviewer`, `simple-code-checker`) | `~/.claude/agents/` | Symlink per bestand. |
-| `claude/configs/tdvg-settings.json` | `~/.claude/settings.json` | **JSON-merge**, geen symlink. `permissions.ask`: `Bash(rm -rf *)`, `Bash(rm -fr *)`. `permissions.deny`: `Read(**/.env.keys)` en force-push (`Bash(git push *--force*)`, `Bash(git push *-f)`, `Bash(git push *-f *)`; ook `--force-with-lease` en de vlag na remote/branch). |
+| `claude/configs/tdvg-settings.json` | `~/.claude/settings.json` | **JSON-merge**, geen symlink. `permissions.allow`: lezen en schrijven in `~/.local/share/agent-runs/` en de onschuldige `agentrun`-commando's (niet `check` en `heavy`, die voeren elk commando uit). `permissions.ask`: `Bash(rm -rf *)`, `Bash(rm -fr *)`. `permissions.deny`: `Read(**/.env.keys)` en force-push (`--force*`, `-f`, `+refspec`, ook met `git -C`). `hooks`: machineregels en sessiestatus via `agentrun`. `env.CLAUDE_CODE_TOOL_MEMORY_LIMIT`: `8G`, een vangnet per sessie voor commando's die niet via `agentrun` lopen. |
 | `claude/configs/tdvg-mcp.json` | `~/.claude.json` (`mcpServers`) | **JSON-merge**: context7 en deepwiki (http). Sluit eerst alle Claude Code-sessies en -apps: Claude herschrijft dit bestand zelf. |
 
 ### Merge-regels
@@ -207,7 +245,7 @@ Claude Code leest alleen `~/.claude/skills/`. Link skills daarom met `--harnesse
 
 ### Subagents ten opzichte van OpenCode
 
-- Claude kent geen `temperature`, `mode` of permissions per pad. De rolskill en `writing-simple-code` worden vooraf geladen via het `skills:`-frontmatterveld (`ui-reviewer`: alleen `ui-ux-expertise`; `simple-code-checker`: alleen `writing-simple-code`); er is geen volledige leesgate.
+- Claude kent geen `temperature`, `mode` of permissions per pad. De rolskill en `writing-simple-code` worden vooraf geladen via het `skills:`-frontmatterveld (`ui-reviewer`: alleen `ui-ux-expertise`; `simple-code-checker`: alleen `writing-simple-code`); references leest een agent pas als een fase erom vraagt, in alle drie de harnesses.
 - `code-reviewer`, `security-reviewer` en `simple-code-checker` gebruiken `model: opus`, `tdd-expert` en `ui-reviewer` `model: sonnet`; alle reviewers `effort: high`. Modellen zijn aliassen en schuiven mee met nieuwe versies. De implementer gebruikt `model: inherit`; implementer en `simple-code-checker` hebben `disallowedTools: Agent` (geen eigen subagents).
 - Er is geen write-guard-hook: dat reviewers alleen hun rapport schrijven is een promptregel, net als bij shell-writes.
 - Er zijn geen primary agents. De orchestrator is nog niet geporteerd (vervolg: output style); het hoofdgesprek fungeert als coordinator.
@@ -223,6 +261,7 @@ Naast OpenCode en Claude Code ondersteunt de repo de Antigravity CLI (`agy`); al
 | `antigravity/AGENTS.md` | `~/.gemini/config/AGENTS.md` | Symlink. Globale regels, altijd actief: dezelfde inhoud als `claude/CLAUDE.md`, maar met Antigravity-toolnamen (`ask_question`, `invoke_subagent`, skills activeren). **Houd beide bestanden synchroon.** |
 | `antigravity/agents/*.md` (`orchestrator`, `implementer`, `code-reviewer`, `security-reviewer`, `tdd-expert`, `ui-reviewer`, `simple-code-checker`) | `~/.gemini/config/agents/` | Symlink per bestand. |
 | `antigravity/configs/tdvg-settings.json` | `~/.gemini/antigravity-cli/settings.json` | **JSON-merge**, geen symlink: de CLI herschrijft dit bestand zelf. `permissions.deny`: `read_file(.env.keys)`, shell-commando's met `.env.keys` als 2e t/m 5e woord, en force-push (`git push` met `--force*` of een `-f`-vlag als 3e t/m 6e woord, ook gecombineerd zoals `-fu`). |
+| `antigravity/configs/tdvg-hooks.json` | `~/.gemini/config/hooks.json` | **JSON-merge**: machineregels en sessiestatus via `agentrun`. Gebaseerd op de officiële hooks-documentatie, nog niet live getest. |
 | `antigravity/configs/tdvg-mcp.json` | `~/.gemini/config/mcp_config.json` | **JSON-merge**: context7 en deepwiki (Streamable HTTP via `url`). Een leeg bestand telt als leeg object. |
 
 De merge-regels, backups en het terugdraaien zijn gelijk aan die van Claude Code (zie [Merge-regels](#merge-regels)). Persoonlijke keuzes zoals `agentMode`, `toolPermission`, de sandbox en het model blijven buiten de TDVG-laag.
@@ -245,8 +284,8 @@ uv run scripts/link.py unlink --antigravity=antigravity/AGENTS.md
 - **Rollen zoals in OpenCode**: `orchestrator` is alleen hoofdagent (`mainAgent: true`, kies hem via `/agents` of `agy --agent orchestrator`), `implementer` is alleen subagent en de vijf specialisten zijn beide. Zonder gekozen agent is het hoofdgesprek de coordinator, net als in Claude Code.
 - **Modellen**: Antigravity kent per agent alleen `inherit`, `flash` of `pro` en geen `effort` of `temperature`. `code-reviewer`, `security-reviewer` en `simple-code-checker` draaien op `pro`, `tdd-expert` en `ui-reviewer` op `flash`, `implementer` en `orchestrator` op `inherit`.
 - **Tools**: elke agent heeft een expliciete `tools`-lijst (zonder lijst krijgt een agent alleen een kleine read-only set). Een onbekende toolnaam laat de agent niet starten (`call_mcp_tool` bijvoorbeeld staat niet in het register, ondanks de hooks-docs). MCP-servers uit `mcp_config.json` krijgt elke agent los van de `tools`-lijst (live getest: de `implementer` ziet context7 en deepwiki). `implementer` mist `invoke_subagent` en `ask_question`, `simple-code-checker` mist `invoke_subagent`; de specialisten gebruiken `ask_question` alleen bij direct werk.
-- **Skills**: het `skills`-frontmatterveld laadt geen inhoud vooraf (getest met `agy` 1.5.27). Agents activeren daarom als eerste actie hun rolskill en `writing-simple-code` (ze lezen de `SKILL.md`); er is geen volledige leesgate zoals in OpenCode.
-- **Schrijfrechten**: Antigravity kent geen padrechten per agent en hooks weten niet welke agent een tool aanroept. Dat reviewers en de orchestrator alleen hun rapport in `.agents/runs/` schrijven, is een promptregel.
+- **Skills**: het `skills`-frontmatterveld laadt geen inhoud vooraf (getest met `agy` 1.5.27). Agents activeren daarom als eerste actie hun rolskill en `writing-simple-code` (ze lezen de `SKILL.md`).
+- **Schrijfrechten**: Antigravity kent geen padrechten per agent en hooks weten niet welke agent een tool aanroept. Dat reviewers en de orchestrator alleen in de runmap schrijven, is een promptregel. Voor runs zonder toezicht heb je een persoonlijke allow-regel met absoluut pad nodig: `write_file(/home/<jij>/.local/share/agent-runs)`.
 - **Permissieregels matchen per woord**: op POSIX-shells knipt agy een `command(regex:...)`-regel op spaties en matcht elk deel als volledige regex tegen het overeenkomstige woord van het commando (als prefix). Een groep met een spatie erin maakt de regel ongeldig, en `.*` dekt precies één woord. Daarom staat er per woordpositie een regel (live getest met `agy` 1.5.28). Gekoppelde commando's (`&&`, `;`) splitst agy zelf.
 - **Grenzen**: de deny-regels vangen direct en per ongeluk gebruik, geen kwaadwillende omwegen (`cat .env.k*`, variabelen, meerregelige argumenten, een vlag voorbij het 6e woord, `git -C dir push -f`, `/usr/bin/git push -f`, `bash -c 'git push -f'`, `xargs`/`command git push -f`, `+refspec`, `--mirror`). De Claude Code-regels hebben vergelijkbare gaten. `read_file`-regels kennen geen globs: `read_file(.env.keys)` dekt alleen de root van de workspace. Gebruik agy ≥ 1.5.22: in oudere versies brak deze relatieve regel de terminal-sandbox.
 - `commandExecutionPolicy` is niet gezet: agents gebruiken de standaard (`sandbox`) en erven de sandbox-instellingen van de sessie.
