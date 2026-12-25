@@ -43,8 +43,14 @@ permission:
     "git worktree add *": allow
     "git add -A -- *": allow
     "git commit -m *": allow
+    "git commit *--no-verify*": ask
+    "git commit *--amend*": ask
     "git merge --no-ff *": allow
-    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py *": allow
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py machine": allow
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py status*": allow
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py ps*": allow
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py new *": allow
+    "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py set *": allow
   task: allow
 ---
 
