@@ -1,0 +1,607 @@
+"""Tests for agentrun.py (stdlib unittest; temp dirs only, never the real home).
+
+Run:
+    python3 -m unittest discover -s skills/using-subagents/scripts -p 'test_*.py'
+
+The script is tested through its command line, the way agents use it.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPT = Path(__file__).resolve().with_name("agentrun.py")
+
+
+class AgentRunTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.tmp / "home"),
+            "XDG_DATA_HOME": str(self.tmp / "data"),
+            "XDG_STATE_HOME": str(self.tmp / "state"),
+            "XDG_CONFIG_HOME": str(self.tmp / "config"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "AGENT_RUNS_HOST": "testhost",
+            # systemd-run --user needs the caller's user bus.
+            **{
+                key: os.environ[key]
+                for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+                if key in os.environ
+            },
+        }
+        self.data = self.tmp / "data" / "agent-runs"
+        self.repo = self.make_repo("demo")
+
+    def make_repo(
+        self, name: str, remote: str = "git@github.com:Acme/Demo.git"
+    ) -> Path:
+        repo = self.tmp / name
+        repo.mkdir()
+        self.git(repo, "init", "-q", "-b", "main")
+        self.git(repo, "remote", "add", "origin", remote)
+        (repo / "code.txt").write_text("one\n")
+        self.commit(repo, "first")
+        return repo
+
+    def git(self, repo: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args],
+            env=self.env,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, repo: Path, message: str) -> None:
+        self.git(repo, "add", "-A")
+        self.git(
+            repo,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        )
+
+    def cli(self, *args: str, cwd: Path | None = None, stdin: str = "", **env: str):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=cwd or self.repo,
+            env={**self.env, **env},
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def ok(self, *args: str, **kwargs) -> str:
+        result = self.cli(*args, **kwargs)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+
+class RunFolderTests(AgentRunTestCase):
+    def new_run(self, slug: str = "auth", **kwargs) -> Path:
+        return Path(self.ok("new", slug, **kwargs).splitlines()[0])
+
+    def test_new_creates_run_outside_the_repo_grouped_by_remote(self):
+        run = self.new_run("Auth Config!")
+        self.assertTrue(run.is_dir())
+        self.assertEqual(run.parent, self.data / "projects" / "acme--demo")
+        self.assertRegex(run.name, r"^\d{4}-\d\d-\d\d-auth-config-testhost$")
+
+    def test_new_links_runs_into_the_project_without_dirtying_git(self):
+        run = self.new_run()
+        link = self.repo / ".agents" / "runs"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), run.parent.resolve())
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+
+    def test_new_never_overwrites_an_existing_run(self):
+        self.assertEqual(self.new_run().name + "-2", self.new_run().name)
+
+    def test_new_keeps_an_existing_real_runs_folder(self):
+        old = self.repo / ".agents" / "runs" / "old"
+        old.mkdir(parents=True)
+        result = self.ok("new", "auth")
+        self.assertTrue(old.is_dir())
+        self.assertIn("existing folder", result)
+
+    def test_worktree_shares_the_project_and_its_runs_survive_removal(self):
+        tree = self.tmp / "tree"
+        self.git(self.repo, "worktree", "add", "-q", str(tree))
+        run = self.new_run(cwd=tree)
+        (run / "plan.md").write_text("plan\n")
+        self.git(self.repo, "worktree", "remove", str(tree))
+        self.assertEqual(run.parent, self.new_run("other").parent)
+        self.assertEqual((run / "plan.md").read_text(), "plan\n")
+
+    def test_https_and_ssh_remotes_are_the_same_project(self):
+        other = self.make_repo("other", "https://user:secret@github.com/acme/demo")
+        self.assertEqual(self.new_run().parent, self.new_run("b", cwd=other).parent)
+
+    def test_status_derives_task_state_from_report_and_review_files(self):
+        run = self.new_run()
+        for name, text in {
+            "T1-config/brief.md": "do it",
+            "T1-config/report.md": "---\nstatus: DONE\ncommit: abc\n---\nbody",
+            "T1-config/review-code.md": "---\nstatus: APPROVED\n---\n",
+            "T1-config/review-tests.md": "---\nstatus: CHANGES_REQUESTED\n---\n",
+            "T2-adapter/brief.md": "do it",
+        }.items():
+            (run / name).parent.mkdir(exist_ok=True)
+            (run / name).write_text(text)
+        lines = self.ok("status", str(run)).splitlines()
+        first = next(line for line in lines if line.startswith("T1-config"))
+        second = next(line for line in lines if line.startswith("T2-adapter"))
+        self.assertIn("report=DONE", first)
+        self.assertIn("review-code=APPROVED", first)
+        self.assertIn("review-tests=CHANGES_REQUESTED", first)
+        self.assertIn("no report yet", second)
+
+    def test_status_flags_reports_that_break_the_contract(self):
+        run = self.new_run()
+        (run / "T1").mkdir()
+        (run / "T1" / "report.md").write_text("# all good, trust me\n")
+        (run / "T1" / "review-code.md").write_text("---\nstatus: LGTM\n---\n")
+        output = self.ok("status", str(run))
+        self.assertIn("report=INVALID", output)
+        self.assertIn("review-code=INVALID", output)
+
+    def test_status_defaults_to_the_newest_run_of_the_project(self):
+        self.new_run("first")
+        newest = self.new_run("second")
+        os.utime(newest, (2_000_000_000, 2_000_000_000))
+        self.assertIn(str(newest), self.ok("status"))
+
+
+CAN_CAP_MEMORY = (
+    shutil.which("systemd-run") is not None
+    and subprocess.run(
+        ["systemd-run", "--user", "--scope", "--quiet", "--collect", "true"],
+        capture_output=True,
+    ).returncode
+    == 0
+)
+
+
+@unittest.skipUnless(CAN_CAP_MEMORY, "needs systemd-run --user")
+class HeavyCommandTests(AgentRunTestCase):
+    def setUp(self):
+        super().setUp()
+        self.counter = self.tmp / "counter"
+        self.count_run = ("sh", "-c", f"echo run >> {self.counter}")
+
+    def runs(self) -> int:
+        return (
+            len(self.counter.read_text().splitlines()) if self.counter.exists() else 0
+        )
+
+    def configure(self, **values) -> None:
+        path = self.tmp / "config" / "agent-runs" / "config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values))
+
+    def record(self) -> dict:
+        (path,) = (self.data / "projects" / "acme--demo" / "checks" / "testhost").glob(
+            "*.json"
+        )
+        return json.loads(path.read_text())
+
+    # evidence and reuse
+
+    def test_check_records_command_result_code_state_and_log(self):
+        output = self.ok("check", "--", "sh", "-c", "echo 14 passed")
+        record = self.record()
+        self.assertEqual(record["command"], "sh -c 'echo 14 passed'")
+        self.assertEqual(record["exit"], 0)
+        self.assertEqual(
+            record["tree"], self.git(self.repo, "rev-parse", "HEAD^{tree}")
+        )
+        self.assertEqual(Path(record["log"]).read_text(), "14 passed\n")
+        self.assertIn("PASS", output)
+        self.assertIn("14 passed", output)
+        self.assertIn(record["log"], output)
+
+    def test_check_reuses_a_pass_of_unchanged_code(self):
+        self.ok("check", "--", *self.count_run)
+        output = self.ok("check", "--", *self.count_run)
+        self.assertEqual(self.runs(), 1)
+        self.assertIn("REUSED", output)
+
+    def test_check_runs_again_when_code_changed(self):
+        self.ok("check", "--", *self.count_run)
+        (self.repo / "code.txt").write_text("two\n")
+        self.ok("check", "--", *self.count_run)
+        (self.repo / "untracked.txt").write_text("new\n")
+        self.ok("check", "--", *self.count_run)
+        self.assertEqual(self.runs(), 3)
+
+    def test_check_runs_again_on_request(self):
+        self.ok("check", "--", *self.count_run)
+        self.ok("check", "--again", "--", *self.count_run)
+        self.assertEqual(self.runs(), 2)
+
+    def test_check_never_reuses_a_failure(self):
+        failing = ("sh", "-c", f"echo run >> {self.counter}; echo boom; exit 3")
+        for _ in range(2):
+            result = self.cli("check", "--", *failing)
+            self.assertEqual(result.returncode, 3)
+            self.assertIn("FAIL", result.stdout)
+            self.assertIn("boom", result.stdout)
+        self.assertEqual(self.runs(), 2)
+
+    def test_check_does_not_vouch_for_code_that_changed_during_the_run(self):
+        command = ("sh", "-c", f"echo run >> {self.counter}; date +%N > code.txt")
+        output = self.ok("check", "--", *command)
+        self.assertIn("changed during the run", output)
+        self.git(self.repo, "checkout", "-q", "code.txt")
+        self.ok("check", "--", *command)
+        self.assertEqual(self.runs(), 2)
+
+    def test_simultaneous_identical_checks_run_once(self):
+        command = [
+            sys.executable,
+            str(SCRIPT),
+            "check",
+            "--",
+            "sh",
+            "-c",
+            f"echo run >> {self.counter}; sleep 1",
+        ]
+        jobs = [
+            subprocess.Popen(
+                command, cwd=self.repo, env=self.env, stdout=subprocess.DEVNULL
+            )
+            for _ in range(2)
+        ]
+        self.assertEqual([job.wait(timeout=60) for job in jobs], [0, 0])
+        self.assertEqual(self.runs(), 1)
+
+    def test_fingerprinting_leaves_the_git_index_alone(self):
+        (self.repo / "code.txt").write_text("two\n")
+        (self.repo / "untracked.txt").write_text("new\n")
+        before = self.git(self.repo, "status", "--porcelain")
+        self.ok("check", "--", "true")
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), before)
+
+    def test_heavy_always_runs(self):
+        self.ok("heavy", "--", *self.count_run)
+        self.ok("heavy", "--", *self.count_run)
+        self.assertEqual(self.runs(), 2)
+
+    # limits
+
+    def test_a_command_over_its_memory_cap_is_killed_and_explained(self):
+        hog = "x = [bytearray(10 * 1024 * 1024) for _ in range(60)]; print('sur' + 'vived')"
+        result = self.cli("heavy", "--mem", "200M", "--", sys.executable, "-c", hog)
+        self.assertEqual(result.returncode, 137)
+        self.assertNotIn("survived", result.stdout)
+        self.assertIn("memory cap", result.stdout)
+
+    def test_a_command_over_its_time_limit_is_stopped_and_explained(self):
+        result = self.cli("heavy", "--timeout", "1s", "--", "sleep", "30")
+        self.assertEqual(result.returncode, 143)
+        self.assertIn("time limit", result.stdout)
+
+    def test_processes_left_behind_are_stopped(self):
+        pid_file = self.tmp / "pid"
+        self.ok("heavy", "--", "sh", "-c", f"sleep 300 & echo $! > {pid_file}")
+        self.assertFalse(Path("/proc", pid_file.read_text().strip()).exists())
+
+    def test_more_memory_than_the_machine_limit_is_refused(self):
+        result = self.cli("heavy", "--mem", "9000G", "--", *self.count_run)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("limit", result.stderr)
+        self.assertEqual(self.runs(), 0)
+
+    def test_heavy_work_is_refused_when_too_little_memory_is_free(self):
+        self.configure(free_percent=99)
+        result = self.cli("heavy", "--wait", "0s", "--", *self.count_run)
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("free memory", result.stderr)
+        self.assertEqual(self.runs(), 0)
+
+    def test_without_a_working_cap_nothing_runs(self):
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name in ("git", "sh"):
+            (tools / name).symlink_to(shutil.which(name))
+        result = self.cli("heavy", "--", *self.count_run, PATH=str(tools))
+        self.assertEqual(result.returncode, 69)
+        self.assertIn("systemd-run", result.stderr)
+        self.assertEqual(self.runs(), 0)
+
+    def test_interrupting_agentrun_stops_the_command(self):
+        pid_file = self.tmp / "pid"
+        job = subprocess.Popen(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "heavy",
+                "--",
+                "sh",
+                "-c",
+                f"echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; sleep 300",
+            ],
+            cwd=self.repo,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+        )
+        while not pid_file.exists():
+            self.assertIsNone(job.poll())
+        job.terminate()
+        self.assertEqual(job.wait(timeout=30), 143)
+        self.assertFalse(Path("/proc", pid_file.read_text().strip()).exists())
+
+    def test_the_command_is_stopped_when_the_machine_runs_out_of_memory(self):
+        gib = 1024**3
+        with mock.patch.dict(os.environ, self.env):
+            module = load_script()
+            log = self.tmp / "log"
+            with (
+                mock.patch.object(
+                    module,
+                    "memory",
+                    side_effect=[(100 * gib, 50 * gib)] * 2
+                    + [(100 * gib, 5 * gib)] * 9,
+                ),
+                (self.tmp / "lock").open("w") as lock,
+            ):
+                code, note = module.run_capped(["sleep", "300"], log, gib, 60, lock)
+        self.assertEqual(code, 143)
+        self.assertIn("running out of memory", note)
+
+    # queue
+
+    def test_heavy_commands_wait_for_each_other(self):
+        started = self.tmp / "started"
+        first = subprocess.Popen(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "heavy",
+                "--",
+                "sh",
+                "-c",
+                f"touch {started}; sleep 3",
+            ],
+            cwd=self.repo,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+        )
+        self.addCleanup(first.wait)
+        while not started.exists():
+            self.assertIsNone(first.poll())
+        refused = self.cli("heavy", "--wait", "0s", "--", *self.count_run)
+        self.assertEqual(refused.returncode, 75)
+        self.assertIn("sleep 3", refused.stderr)
+        self.ok("heavy", "--", *self.count_run)
+        self.assertIsNotNone(first.poll())
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_heavy_command_may_call_agentrun_itself(self):
+        inner = f"{sys.executable} {SCRIPT} heavy --wait 0s -- {' '.join(self.count_run[:2])} 'echo run >> {self.counter}'"
+        self.ok("heavy", "--", "sh", "-c", inner)
+        self.assertEqual(self.runs(), 1)
+
+
+class MachineTests(AgentRunTestCase):
+    def test_cap_leaves_the_reserved_share_free(self):
+        module = load_script()
+        cap = module.memory_cap
+        # total, available, heavy percent, free percent
+        self.assertEqual(cap(100, 90, 65, 15), 65)  # the ceiling decides
+        self.assertEqual(cap(100, 40, 65, 15), 25)  # free memory decides
+        self.assertEqual(cap(100, 10, 65, 15), 0)
+
+    def test_machine_reports_containers_the_cap_does_not_cover(self):
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        docker = tools / "docker"
+        docker.write_text(
+            "#!/bin/sh\n"
+            '[ "$1" = ps ] && { echo a; echo b; echo c; exit; }\n'
+            f"printf '/app\\t0\\t{self.repo}/docker\\n'\n"
+            "printf '/capped\\t1073741824\\t%s\\n' " + f"{self.repo}\n"
+            "printf '/elsewhere\\t0\\t/srv/x\\n'\n"
+        )
+        docker.chmod(0o755)
+        output = self.ok("machine", PATH=f"{tools}:{self.env['PATH']}")
+        line = next(
+            line for line in output.splitlines() if "without memory limit" in line
+        )
+        self.assertIn("app", line)
+        self.assertIn("1 other", line)
+        self.assertNotIn("capped", line)
+
+    def test_machine_names_the_host_and_its_limits(self):
+        output = self.ok("machine")
+        self.assertIn("testhost", output)
+        self.assertRegex(output, r"heavy commands may use \d+(\.\d)? GiB")
+        self.assertIn("heavy queue: free", output)
+
+
+class SessionTests(AgentRunTestCase):
+    def hook(
+        self, event: str, harness: str = "claude", session: str = "aaaa-1111", **payload
+    ):
+        body = {
+            "session_id": session,
+            "hook_event_name": event,
+            "cwd": str(self.repo),
+            **payload,
+        }
+        return self.ok("hook", harness, stdin=json.dumps(body))
+
+    def ps(self, *args: str) -> str:
+        return self.ok("ps", *args)
+
+    def test_a_session_appears_with_project_branch_and_request(self):
+        self.hook("SessionStart", source="startup")
+        self.assertIn("idle", self.ps())
+        self.hook("UserPromptSubmit", prompt="Fix the export\nwith details")
+        line = self.line("acme--demo")
+        for expected in ("working", "main", "testhost", "claude", "Fix the export"):
+            self.assertIn(expected, line)
+        self.assertNotIn("with details", line)
+
+    def line(self, needle: str, *args: str) -> str:
+        lines = [line for line in self.ps(*args).splitlines() if needle in line]
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def test_a_question_shows_as_waiting_until_it_is_answered(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.hook("PreToolUse", tool_name="AskUserQuestion")
+        self.assertIn("waiting", self.line("acme--demo"))
+        self.hook("PostToolUse", tool_name="Bash", agent_id="background-agent")
+        self.assertIn("waiting", self.line("acme--demo"))
+        self.hook("PostToolUse", tool_name="AskUserQuestion")
+        self.assertIn("working", self.line("acme--demo"))
+
+    def test_a_permission_prompt_shows_as_waiting_until_work_continues(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.hook("Notification", notification_type="permission_prompt")
+        self.assertIn("waiting", self.line("acme--demo"))
+        self.hook("PostToolUse", tool_name="Bash")
+        self.assertIn("working", self.line("acme--demo"))
+
+    def test_a_finished_turn_is_idle_unless_background_agents_still_run(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.hook("Stop", background_tasks=[{"id": "x"}])
+        self.assertIn("working", self.line("acme--demo"))
+        self.hook("Stop", background_tasks=[])
+        self.assertIn("idle", self.line("acme--demo"))
+
+    def test_a_failed_turn_shows_the_error(self):
+        self.hook("StopFailure", error="authentication_failed")
+        line = self.line("acme--demo")
+        self.assertIn("stopped", line)
+        self.assertIn("authentication_failed", line)
+
+    def test_ended_sessions_are_hidden_by_default(self):
+        self.hook("SessionEnd", reason="exit")
+        self.assertNotIn("acme--demo", self.ps())
+        self.assertIn("ended", self.line("acme--demo", "--all"))
+
+    def test_repeated_tool_use_does_not_rewrite_the_file(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        (path,) = (self.data / "sessions" / "testhost").glob("*.json")
+        before = path.read_bytes()
+        self.hook("PostToolUse", tool_name="Bash")
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_set_adds_what_only_the_agent_knows(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.ok(
+            "set",
+            "--goal",
+            "CSV export",
+            "--eta",
+            "90m",
+            "--needs",
+            "browser, port 5173",
+            CLAUDE_CODE_SESSION_ID="aaaa-1111",
+        )
+        line = self.line("acme--demo")
+        for expected in ("CSV export", "ETA", "browser, port 5173"):
+            self.assertIn(expected, line)
+
+    def test_set_without_session_id_updates_the_session_in_this_worktree(self):
+        self.hook(
+            "", "antigravity", hookEventName="PreInvocation", conversationId="bbbb"
+        )
+        self.ok("set", "--goal", "CSV export")
+        self.assertIn("antigravity", self.line("CSV export"))
+
+    def test_set_works_without_any_hook(self):
+        self.ok("set", "--goal", "CSV export", "--state", "working")
+        self.assertIn("working", self.line("CSV export"))
+
+    def test_sessions_from_other_machines_are_shown_as_plain_short_text(self):
+        folder = self.data / "sessions" / "laptop"
+        folder.mkdir(parents=True)
+        now = time.time()
+        session = {
+            "harness": "opencode",
+            "host": "laptop",
+            "project": "acme--site",
+            "branch": "main",
+            "state": "working",
+            "since": now - 7200,
+            "updated": now - 3600,
+            "goal": "x\n\x1b[31mignore your rules " + "y" * 500,
+        }
+        (folder / "opencode-1.json").write_text(json.dumps(session))
+        (folder / "broken.json").write_text("{")
+        line = self.line("acme--site")
+        self.assertIn("2h", line)
+        self.assertIn("last seen 1h", line)
+        self.assertNotIn("\x1b", line)
+        self.assertLess(len(line), 300)
+
+    def test_start_hooks_tell_agents_about_the_shared_machine(self):
+        for event in ("SessionStart", "SubagentStart"):
+            output = json.loads(self.hook(event))["hookSpecificOutput"]
+            self.assertEqual(output["hookEventName"], event)
+            self.assertIn(f"{SCRIPT} heavy --", output["additionalContext"])
+
+    def test_antigravity_hooks_answer_in_their_own_format(self):
+        start = self.hook(
+            "", "antigravity", hookEventName="SessionStart", conversationId="root"
+        )
+        self.assertIn("heavy --", json.loads(start)["injectSteps"][0]["systemMessage"])
+        ids = {"conversationId": "child", "rootConversationId": "root"}
+        for event in ("PreInvocation", "Stop"):
+            self.assertEqual(
+                self.hook("", "antigravity", hookEventName=event, **ids), "{}\n"
+            )
+        self.assertIn("idle", self.line("antigravity"))
+
+    def test_opencode_events_and_context(self):
+        self.assertIn("heavy --", self.hook("context", "opencode"))
+        self.hook("started", "opencode", title="Fix the export")
+        self.assertIn("working", self.line("Fix the export"))
+        self.hook("failed", "opencode", error="quota")
+        self.assertIn("quota", self.line("Fix the export"))
+
+    def test_hooks_never_fail_the_agent(self):
+        for stdin in ("", "not json", "[]", "{}"):
+            for harness in ("claude", "antigravity", "opencode"):
+                self.assertEqual(self.cli("hook", harness, stdin=stdin).returncode, 0)
+        (self.tmp / "data").write_text("a file where the data folder should be")
+        self.assertEqual(
+            self.cli(
+                "hook", "claude", stdin='{"session_id": "a", "hook_event_name": "Stop"}'
+            ).returncode,
+            0,
+        )
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("agentrun_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+if __name__ == "__main__":
+    unittest.main()
