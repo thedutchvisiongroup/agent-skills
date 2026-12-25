@@ -8,6 +8,7 @@ The script is tested through its command line, the way agents use it.
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -96,6 +98,26 @@ class AgentRunTestCase(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
+    def start(self, *args: str, **env: str) -> subprocess.Popen:
+        """Like cli, but in the background."""
+        job = subprocess.Popen(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=self.repo,
+            env={**self.env, **env},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(job.wait)
+        self.addCleanup(job.terminate)
+        return job
+
+    def wait_for(self, path: Path, job: subprocess.Popen) -> None:
+        deadline = time.time() + 30
+        while not path.exists():
+            self.assertIsNone(job.poll(), "the job ended early")
+            self.assertLess(time.time(), deadline, f"{path} never appeared")
+            time.sleep(0.05)
+
 
 class RunFolderTests(AgentRunTestCase):
     def new_run(self, slug: str = "auth", **kwargs) -> Path:
@@ -137,6 +159,10 @@ class RunFolderTests(AgentRunTestCase):
         other = self.make_repo("other", "https://user:secret@github.com/acme/demo")
         self.assertEqual(self.new_run().parent, self.new_run("b", cwd=other).parent)
 
+    def test_credentials_in_a_remote_never_become_part_of_a_folder_name(self):
+        other = self.make_repo("other", "https://user:s3cret@example.com/repo.git")
+        self.assertEqual(self.new_run(cwd=other).parent.name, "example-com--repo")
+
     def test_status_derives_task_state_from_report_and_review_files(self):
         run = self.new_run()
         for name, text in {
@@ -170,6 +196,21 @@ class RunFolderTests(AgentRunTestCase):
         newest = self.new_run("second")
         os.utime(newest, (2_000_000_000, 2_000_000_000))
         self.assertIn(str(newest), self.ok("status"))
+
+    def test_status_defaults_to_the_run_that_is_worked_on(self):
+        active = self.new_run("active")
+        (active / "T1").mkdir()
+        self.new_run("later")
+        report = active / "T1" / "report.md"
+        report.write_text("---\nstatus: DONE\n---\n")
+        os.utime(report, (2_000_000_000, 2_000_000_000))
+        self.assertIn(str(active), self.ok("status"))
+
+    def test_status_defaults_to_a_run_of_this_machine(self):
+        mine = self.new_run()
+        synced = self.new_run(AGENT_RUNS_HOST="laptop")
+        os.utime(synced, (2_000_000_000, 2_000_000_000))
+        self.assertIn(str(mine), self.ok("status"))
 
 
 CAN_CAP_MEMORY = (
@@ -219,6 +260,9 @@ class HeavyCommandTests(AgentRunTestCase):
         self.assertIn("PASS", output)
         self.assertIn("14 passed", output)
         self.assertIn(record["log"], output)
+        record_path = str(Path(record["log"]).with_suffix(".json"))
+        self.assertIn(record_path, output)
+        self.assertIn(record_path, self.ok("check", "--", "sh", "-c", "echo 14 passed"))
 
     def test_check_reuses_a_pass_of_unchanged_code(self):
         self.ok("check", "--", *self.count_run)
@@ -239,6 +283,41 @@ class HeavyCommandTests(AgentRunTestCase):
         self.ok("check", "--again", "--", *self.count_run)
         self.assertEqual(self.runs(), 2)
 
+    def test_a_rerun_withdraws_the_old_pass_while_it_runs(self):
+        records = self.data / "projects" / "acme--demo" / "checks" / "testhost"
+        command = ("sh", "-c", f"ls {records}/*.json >> {self.counter}; true")
+        self.ok("check", "--", *command)
+        self.ok("check", "--again", "--", *command)
+        self.assertEqual(self.runs(), 0)
+
+    def test_a_pass_whose_log_is_gone_is_not_reused(self):
+        self.ok("check", "--", *self.count_run)
+        Path(self.record()["log"]).unlink()
+        self.ok("check", "--", *self.count_run)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_pass_counts_only_for_its_own_worktree(self):
+        # Installed packages and .env files differ per worktree.
+        tree = self.tmp / "tree"
+        self.git(self.repo, "worktree", "add", "-q", str(tree))
+        self.ok("check", "--", *self.count_run)
+        self.ok("check", "--", *self.count_run, cwd=tree)
+        self.assertEqual(self.runs(), 2)
+
+    def test_uncommitted_work_in_a_submodule_is_never_vouched_for(self):
+        library = self.make_repo("library", "git@github.com:Acme/Library.git")
+        self.git(
+            self.repo,
+            *("-c", "protocol.file.allow=always"),
+            *("submodule", "add", "-q", str(library), "lib"),
+        )
+        self.commit(self.repo, "add library")
+        self.ok("check", "--", *self.count_run)
+        (self.repo / "lib" / "code.txt").write_text("changed\n")
+        self.ok("check", "--", *self.count_run)
+        self.ok("check", "--", *self.count_run)
+        self.assertEqual(self.runs(), 3)
+
     def test_check_never_reuses_a_failure(self):
         failing = ("sh", "-c", f"echo run >> {self.counter}; echo boom; exit 3")
         for _ in range(2):
@@ -257,21 +336,8 @@ class HeavyCommandTests(AgentRunTestCase):
         self.assertEqual(self.runs(), 2)
 
     def test_simultaneous_identical_checks_run_once(self):
-        command = [
-            sys.executable,
-            str(SCRIPT),
-            "check",
-            "--",
-            "sh",
-            "-c",
-            f"echo run >> {self.counter}; sleep 1",
-        ]
-        jobs = [
-            subprocess.Popen(
-                command, cwd=self.repo, env=self.env, stdout=subprocess.DEVNULL
-            )
-            for _ in range(2)
-        ]
+        command = ("sh", "-c", f"echo run >> {self.counter}; sleep 1")
+        jobs = [self.start("check", "--", *command) for _ in range(2)]
         self.assertEqual([job.wait(timeout=60) for job in jobs], [0, 0])
         self.assertEqual(self.runs(), 1)
 
@@ -306,12 +372,6 @@ class HeavyCommandTests(AgentRunTestCase):
         self.ok("heavy", "--", "sh", "-c", f"sleep 300 & echo $! > {pid_file}")
         self.assertFalse(Path("/proc", pid_file.read_text().strip()).exists())
 
-    def test_more_memory_than_the_machine_limit_is_refused(self):
-        result = self.cli("heavy", "--mem", "9000G", "--", *self.count_run)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("limit", result.stderr)
-        self.assertEqual(self.runs(), 0)
-
     def test_heavy_work_is_refused_when_too_little_memory_is_free(self):
         self.configure(free_percent=99)
         result = self.cli("heavy", "--wait", "0s", "--", *self.count_run)
@@ -319,34 +379,11 @@ class HeavyCommandTests(AgentRunTestCase):
         self.assertIn("free memory", result.stderr)
         self.assertEqual(self.runs(), 0)
 
-    def test_without_a_working_cap_nothing_runs(self):
-        tools = self.tmp / "tools"
-        tools.mkdir()
-        for name in ("git", "sh"):
-            (tools / name).symlink_to(shutil.which(name))
-        result = self.cli("heavy", "--", *self.count_run, PATH=str(tools))
-        self.assertEqual(result.returncode, 69)
-        self.assertIn("systemd-run", result.stderr)
-        self.assertEqual(self.runs(), 0)
-
     def test_interrupting_agentrun_stops_the_command(self):
         pid_file = self.tmp / "pid"
-        job = subprocess.Popen(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "heavy",
-                "--",
-                "sh",
-                "-c",
-                f"echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; sleep 300",
-            ],
-            cwd=self.repo,
-            env=self.env,
-            stdout=subprocess.DEVNULL,
-        )
-        while not pid_file.exists():
-            self.assertIsNone(job.poll())
+        write_pid = f"echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}"
+        job = self.start("heavy", "--", "sh", "-c", f"{write_pid}; sleep 300")
+        self.wait_for(pid_file, job)
         job.terminate()
         self.assertEqual(job.wait(timeout=30), 143)
         self.assertFalse(Path("/proc", pid_file.read_text().strip()).exists())
@@ -369,32 +406,59 @@ class HeavyCommandTests(AgentRunTestCase):
         self.assertEqual(code, 143)
         self.assertIn("running out of memory", note)
 
+    def test_a_command_that_floods_its_log_is_stopped(self):
+        flood = "while :; do head -c 100000 /dev/zero; sleep 0.05; done"
+        with mock.patch.dict(os.environ, self.env):
+            module = load_script()
+            with (
+                mock.patch.object(module, "MAX_LOG", 1024**2),
+                (self.tmp / "lock").open("w") as lock,
+            ):
+                code, note = module.run_capped(
+                    ["sh", "-c", flood], self.tmp / "log", 1024**3, 20, lock
+                )
+        self.assertEqual(code, 143)
+        self.assertIn("log", note)
+
+    def test_unknown_settings_are_ignored(self):
+        self.configure(note="set by the user", heavy_percent=60)
+        self.ok("heavy", "--", *self.count_run)
+        self.assertEqual(self.runs(), 1)
+
     # queue
 
     def test_heavy_commands_wait_for_each_other(self):
         started = self.tmp / "started"
-        first = subprocess.Popen(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "heavy",
-                "--",
-                "sh",
-                "-c",
-                f"touch {started}; sleep 3",
-            ],
-            cwd=self.repo,
-            env=self.env,
-            stdout=subprocess.DEVNULL,
-        )
-        self.addCleanup(first.wait)
-        while not started.exists():
-            self.assertIsNone(first.poll())
+        first = self.start("heavy", "--", "sh", "-c", f"touch {started}; sleep 3")
+        self.wait_for(started, first)
         refused = self.cli("heavy", "--wait", "0s", "--", *self.count_run)
         self.assertEqual(refused.returncode, 75)
         self.assertIn("sleep 3", refused.stderr)
         self.ok("heavy", "--", *self.count_run)
         self.assertIsNotNone(first.poll())
+        self.assertEqual(self.runs(), 1)
+
+    def test_the_queue_stays_closed_while_the_job_of_a_killed_agentrun_runs(self):
+        started = self.tmp / "started"
+        first = self.start("heavy", "--", "sh", "-c", f"touch {started}; sleep 3")
+        self.wait_for(started, first)
+        first.kill()
+        first.wait()
+        refused = self.cli("heavy", "--wait", "0s", "--", *self.count_run)
+        self.assertEqual(refused.returncode, 75)
+        self.ok("heavy", "--", *self.count_run)
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_job_that_waits_for_memory_lets_smaller_jobs_go_first(self):
+        config = self.tmp / "greedy" / "agent-runs" / "config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"free_percent": 99}))
+        greedy = self.start(
+            "heavy", "--", "true", XDG_CONFIG_HOME=str(config.parent.parent)
+        )
+        self.wait_for(self.tmp / "state" / "agent-runs" / "heavy.lock", greedy)
+        self.ok("heavy", "--wait", "5s", "--", *self.count_run)
+        self.assertIsNone(greedy.poll())
         self.assertEqual(self.runs(), 1)
 
     def test_a_heavy_command_may_call_agentrun_itself(self):
@@ -411,6 +475,37 @@ class MachineTests(AgentRunTestCase):
         self.assertEqual(cap(100, 90, 65, 15), 65)  # the ceiling decides
         self.assertEqual(cap(100, 40, 65, 15), 25)  # free memory decides
         self.assertEqual(cap(100, 10, 65, 15), 0)
+
+    def test_more_memory_than_the_machine_limit_is_refused(self):
+        ran = self.tmp / "ran"
+        result = self.cli("heavy", "--mem", "9000G", "--", "touch", str(ran))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("limit", result.stderr)
+        self.assertFalse(ran.exists())
+
+    def test_without_a_working_cap_nothing_runs(self):
+        ran = self.tmp / "ran"
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name in ("git", "sh"):
+            (tools / name).symlink_to(shutil.which(name))
+        result = self.cli("heavy", "--", "touch", str(ran), PATH=str(tools))
+        self.assertEqual(result.returncode, 69)
+        self.assertIn("systemd-run", result.stderr)
+        self.assertFalse(ran.exists())
+
+    def test_only_the_end_of_a_long_log_is_read(self):
+        log = self.tmp / "log"
+        with log.open("w") as handle:
+            for _ in range(100):
+                handle.write("a warning that repeats\n" * 10_000)
+            handle.write("the last line\n")
+        module = load_script()
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(module.tail(log, 2).splitlines()[-1], "the last line")
+        self.assertEqual(len(module.tail(log, 40).splitlines()), 40)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 2 * 1024**2)
 
     def test_machine_reports_containers_the_cap_does_not_cover(self):
         tools = self.tmp / "tools"
@@ -437,7 +532,8 @@ class MachineTests(AgentRunTestCase):
         self.assertIn("testhost", output)
         self.assertRegex(output, r"heavy commands may use \d+(\.\d)? GiB")
         self.assertIn("heavy queue: free", output)
-        self.assertRegex(output, r"memory pressure: \d+(\.\d+)?% stalled")
+        if Path("/proc/pressure/memory").exists():
+            self.assertRegex(output, r"memory pressure: \d+(\.\d+)?% stalled")
 
 
 class SessionTests(AgentRunTestCase):
@@ -463,6 +559,30 @@ class SessionTests(AgentRunTestCase):
         for expected in ("working", "main", "testhost", "claude", "Fix the export"):
             self.assertIn(expected, line)
         self.assertNotIn("with details", line)
+
+    def test_something_that_looks_like_a_key_is_not_shown_to_other_sessions(self):
+        key = "sk-proj-" + "a1B2" * 8
+        self.hook("UserPromptSubmit", prompt=f"Use {key} for feat/export-to-csv-file")
+        line = self.line("acme--demo")
+        self.assertNotIn("a1B2a1B2", line)
+        self.assertIn("for feat/export-to-csv-file", line)
+
+    def test_a_damaged_session_file_does_not_hide_the_others(self):
+        self.hook("UserPromptSubmit", prompt="Fix the export")
+        folder = self.data / "sessions" / "laptop"
+        folder.mkdir()
+        (folder / "claude-x.json").write_text('{"updated": "yesterday"}')
+        self.assertIn("Fix the export", self.ps())
+
+    def test_changes_to_a_session_wait_for_each_other(self):
+        self.hook("SessionStart", source="startup")
+        with (self.tmp / "state" / "agent-runs" / "sessions.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            job = self.start("set", "--goal", "Fix the export")
+            time.sleep(1)
+            self.assertIsNone(job.poll())
+        self.assertEqual(job.wait(timeout=30), 0)
+        self.assertIn("Fix the export", self.ps())
 
     def line(self, needle: str, *args: str) -> str:
         lines = [line for line in self.ps(*args).splitlines() if needle in line]

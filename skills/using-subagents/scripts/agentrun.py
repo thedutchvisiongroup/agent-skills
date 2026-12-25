@@ -95,7 +95,8 @@ def project_key(root: Path) -> str:
     """Same key for every clone and worktree: owner--repo from the remote."""
     remote = git("remote", "get-url", "origin", cwd=root)
     if remote:
-        parts = re.split(r"[/:]", remote.rstrip("/").removesuffix(".git"))
+        address = remote.rpartition("@")[2].rstrip("/").removesuffix(".git")
+        parts = re.split(r"[/:]+", address)
         return "--".join(slugify(part) for part in parts[-2:])
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root)
     return slugify(Path(common).parent.name if common else root.name) or "project"
@@ -160,10 +161,17 @@ def file_status(path: Path, allowed: set[str]) -> str:
 
 
 def newest_run(root: Path) -> Path:
-    runs = [path for path in project_dir(root).glob("[0-9]*-*") if path.is_dir()]
+    """The run on this machine that something was last written to."""
+    mine = re.compile(rf"\d{{4}}-.*-{re.escape(HOST)}(-\d+)?")
+    runs = [path for path in project_dir(root).glob("*/") if mine.fullmatch(path.name)]
     if not runs:
-        fail("no runs for this project yet")
-    return max(runs, key=lambda path: path.stat().st_mtime)
+        fail("no runs for this project on this machine yet")
+    return max(
+        runs,
+        key=lambda run: max(
+            path.stat().st_mtime for path in (run, *run.glob("*"), *run.glob("*/*"))
+        ),
+    )
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -216,11 +224,12 @@ def parse_duration(text: str) -> int:
 
 def load_config() -> dict:
     try:
-        return DEFAULTS | json.loads(CONFIG.read_text())
+        own = json.loads(CONFIG.read_text())
     except FileNotFoundError:
-        return DEFAULTS
+        own = {}
     except ValueError as error:
         fail(f"{CONFIG} is not valid JSON: {error}")
+    return {key: own.get(key, default) for key, default in DEFAULTS.items()}
 
 
 def memory() -> tuple[int, int]:
@@ -358,6 +367,7 @@ def cmd_machine(args: argparse.Namespace) -> None:
 # --- heavy commands and evidence ----------------------------------------------
 
 REUSE_SECONDS = 12 * 3600
+MAX_LOG = 512 * 1024**2  # a job in a loop would otherwise fill the disk
 LOCK = STATE / "heavy.lock"
 
 
@@ -386,27 +396,26 @@ def wait_for_turn(needed: int, wait: int, config: dict):
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = LOCK.open("a+")
     deadline = time.time() + wait
-    locked = announced = False
+    announced = False
     while True:
-        if not locked:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = True
-                lock.truncate(0)
-            except BlockingIOError:
-                holder = heavy_holder()
-                reason = (
-                    f"heavy queue {describe_holder(holder)}"
-                    if holder
-                    else "heavy queue busy"
-                )
-        if locked:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock.truncate(0)
             cap = memory_cap(*memory(), **config)
             if cap >= needed:
                 return lock, cap
+            # Smaller jobs may go first while this one waits for memory.
+            fcntl.flock(lock, fcntl.LOCK_UN)
             reason = (
                 f"too little free memory: {gib(cap)} usable, {gib(needed)} needed; "
                 "stop servers, browsers or containers you started"
+            )
+        except BlockingIOError:
+            holder = heavy_holder()
+            reason = (
+                f"heavy queue {describe_holder(holder)}"
+                if holder
+                else "heavy queue busy"
             )
         if time.time() >= deadline:
             fail(f"not started, {reason}", 75)
@@ -452,6 +461,9 @@ def run_capped(
                 if not note and memory()[1] < reserve // 2:
                     note = "stopped: the machine was running out of memory"
                     stop()
+                elif not note and log.stat().st_size > MAX_LOG:
+                    note = f"stopped: its log grew beyond {gib(MAX_LOG)}"
+                    stop()
                 try:
                     process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
@@ -465,15 +477,23 @@ def run_capped(
     elif not note and code == 137:
         note = (
             f"killed, most likely at its memory cap of {gib(cap)}; "
-            "retry with fewer workers, not with a larger cap"
+            "retry with fewer workers, or reserve what it needs with --mem "
+            "if the machine was busy"
         )
     return (code or 143) if note else code, note
 
 
 def code_tree(root: Path) -> str | None:
-    """Git tree hash of the working files, untracked ones included."""
+    """Git tree hash of the working files, untracked ones included.
+
+    None when Git cannot vouch for them: no repository, or a submodule with
+    uncommitted work, of which the tree holds only the commit.
+    """
     index = git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=root)
-    if not index:
+    status = git("status", "--porcelain=v2", "--ignore-submodules=none", cwd=root)
+    if not index or status is None:
+        return None
+    if re.search(r"^[12u] \S+ S.(M.|.U)", status, re.MULTILINE):
         return None
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "index"
@@ -491,23 +511,21 @@ def reusable(path: Path) -> dict | None:
     except (FileNotFoundError, ValueError):
         return None
     fresh = time.time() - record["started"] < REUSE_SECONDS
-    return record if fresh and record["exit"] == 0 and record["stable"] else None
+    passed = record["exit"] == 0 and record["stable"]
+    return record if fresh and passed and Path(record["log"]).exists() else None
 
 
 def tail(log: Path, lines: int) -> str:
-    text = log.read_text(errors="replace").splitlines()[-lines:]
+    """The last lines; a log can be larger than what this process may use."""
+    with log.open("rb") as handle:
+        handle.seek(max(0, log.stat().st_size - 64 * 1024))
+        text = handle.read().decode(errors="replace").splitlines()[-lines:]
     return "\n".join(line[:300] for line in text)
 
 
 def cmd_heavy(args: argparse.Namespace) -> None:
-    run_heavy(args, evidence=False)
-
-
-def cmd_check(args: argparse.Namespace) -> None:
-    run_heavy(args, evidence=True)
-
-
-def run_heavy(args: argparse.Namespace, evidence: bool) -> None:
+    """Both `heavy` and `check`; the latter records and reuses evidence."""
+    evidence = args.command == "check"
     command = args.argv
     if not command:
         fail(f"usage: agentrun {args.command} [options] -- COMMAND...")
@@ -527,7 +545,9 @@ def run_heavy(args: argparse.Namespace, evidence: bool) -> None:
     DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder.mkdir(parents=True, exist_ok=True)
     where = os.path.relpath(Path.cwd(), root)
-    command_id = hashlib.sha256(f"{where}\0{shown}".encode()).hexdigest()[:8]
+    # Per worktree: installed packages and .env files differ, and Git ignores them.
+    key = f"{root}\0{where}\0{shown}"
+    command_id = hashlib.sha256(key.encode()).hexdigest()[:8]
 
     def record_path(tree: str) -> Path:
         return folder / f"{tree[:12]}-{command_id}.json"
@@ -538,7 +558,8 @@ def run_heavy(args: argparse.Namespace, evidence: bool) -> None:
             return False
         minutes = int(time.time() - record["started"]) // 60
         print(f"REUSED PASS from {minutes} min ago, same code and command: {shown}")
-        print(f"{tail(Path(record['log']), 5)}\nlog: {record['log']}")
+        print("changed .env, packages, variables or a service since? use --again")
+        print(f"{tail(Path(record['log']), 5)}\nrecord: {record_path(tree)}")
         return True
 
     if evidence and reuse(code_tree(root)):
@@ -547,6 +568,8 @@ def run_heavy(args: argparse.Namespace, evidence: bool) -> None:
     tree = code_tree(root) if evidence else None
     if evidence and reuse(tree):  # another session just ran it
         return
+    if tree:
+        record_path(tree).unlink(missing_ok=True)  # withdrawn until this run passes
     cap = args.mem or available_cap
     started = time.time()
     holder = {"project": project_key(root), "command": shown[:120], "started": started}
@@ -587,6 +610,8 @@ def run_heavy(args: argparse.Namespace, evidence: bool) -> None:
     if note:
         print(note)
     print(f"log: {log}")
+    if tree:
+        print(f"record: {record_path(tree)}")
     raise SystemExit(code)
 
 
@@ -601,8 +626,11 @@ SCRIPT = str(Path(__file__).absolute()).replace(f"{HOME}/", "~/", 1)
 MACHINE_RULES = f"""\
 Other agent sessions share this machine; a crash stops all their work.
 - Run full test suites, linters and type checks as `python3 {SCRIPT} check -- CMD`: \
-memory-capped, one at a time per machine, and it reuses a recorded pass of the same code.
+memory-capped, one at a time per machine, and it reuses a recorded pass of the same code. \
+Add `--again` after changing .env, packages or a service. A focused test of a few \
+seconds runs directly.
 - Run builds, browsers and other heavy commands as `python3 {SCRIPT} heavy -- CMD`.
+- Waiting for a turn plus running can take an hour: use the background or a long timeout.
 - Never start a stress or load test without explicit approval of the user.
 - Stop every server, browser and container you started.
 - `python3 {SCRIPT} machine` shows what the machine can take now."""
@@ -620,8 +648,8 @@ def session_path(harness: str, session: str) -> Path:
 def read_session(path: Path) -> dict | None:
     try:
         session = json.loads(path.read_text())
-        return session if isinstance(session, dict) and "updated" in session else None
-    except (OSError, ValueError):
+        return session if isinstance(session["updated"], (int, float)) else None
+    except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
@@ -679,7 +707,7 @@ def cmd_set(args: argparse.Namespace) -> None:
     root = project_root()
     changes = {
         key: value
-        for key in ("goal", "needs", "run", "state")
+        for key in ("goal", "needs", "state")
         if (value := getattr(args, key)) is not None
     }
     if args.eta:
@@ -738,13 +766,20 @@ def cmd_ps(args: argparse.Namespace) -> None:
     print(f"heavy queue on {HOST}: {describe_holder(holder) if holder else 'free'}")
 
 
+def request_line(text: object) -> str:
+    """First line of a prompt or title, without what looks like a key or token."""
+    line = str(text).strip().split("\n")[0]
+    line = re.sub(r"(?=\w*\d)(?=\w*[A-Za-z])\w{20,}", "***", line)
+    return line[:100]
+
+
 def claude_changes(event: dict, old: dict) -> dict | None:
     """What a Claude Code hook event says about its session, None for nothing."""
     name = event["hook_event_name"]
     tool = event.get("tool_name")
     if name == "UserPromptSubmit":
-        first_line = event.get("prompt", "").strip().split("\n")[0]
-        return {"state": "working", "request": first_line[:100], "error": None}
+        request = request_line(event.get("prompt", ""))
+        return {"state": "working", "request": request, "error": None}
     if name == "PreToolUse" and tool == "AskUserQuestion":
         return {"state": "waiting", "waiting_for": "answer"}
     if name == "Notification" and event.get("notification_type") in (
@@ -780,15 +815,13 @@ def antigravity_changes(event: dict, old: dict) -> dict | None:
             return None
         changes = {"state": "working", "error": None}
         if not in_subagent(event):
-            changes["request"] = str(event.get("lastUserInput", ""))[:100]
+            changes["request"] = request_line(event.get("lastUserInput", ""))
         return changes
     if name == "Stop" and not in_subagent(event):
         if event.get("terminationReason") == "ERROR":
             return {"state": "stopped", "error": event.get("error") or "unknown error"}
         return {"state": "idle" if event.get("fullyIdle", True) else "working"}
-    return (
-        {"state": "idle"} if name == "SessionStart" and not in_subagent(event) else None
-    )
+    return {"state": "idle"} if name == "SessionStart" else None
 
 
 def in_subagent(event: dict) -> bool:
@@ -810,7 +843,8 @@ def opencode_changes(event: dict, old: dict) -> dict | None:
     if not state:
         return None
     changes = {"state": state, "error": event.get("error")}
-    return changes | ({"request": event["title"][:100]} if event.get("title") else {})
+    title = event.get("title")
+    return changes | ({"request": request_line(title)} if title else {})
 
 
 def hook_output(harness: str, event: dict) -> str:
@@ -825,7 +859,7 @@ def hook_output(harness: str, event: dict) -> str:
         # event marks the start of a subagent; its first model call comes closest.
         name, text = event["hookEventName"], None
         if name == "SessionStart":
-            text = MACHINE_RULES if in_subagent(event) else SESSION_RULES
+            text = SESSION_RULES
         elif (
             name == "PreInvocation"
             and in_subagent(event)
@@ -890,7 +924,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("machine").set_defaults(handler=cmd_machine)
 
-    for name, handler in (("heavy", cmd_heavy), ("check", cmd_check)):
+    for name in ("heavy", "check"):
         heavy = commands.add_parser(name)
         heavy.add_argument("--mem", type=parse_size, help="own cap, e.g. 4G")
         heavy.add_argument("--timeout", type=parse_duration, default="30m")
@@ -901,7 +935,7 @@ def build_parser() -> argparse.ArgumentParser:
             heavy.add_argument(
                 "--again", action="store_true", help="ignore a recorded pass"
             )
-        heavy.set_defaults(handler=handler)
+        heavy.set_defaults(handler=cmd_heavy)
 
     describe = commands.add_parser("set")
     describe.add_argument("--goal")
@@ -909,7 +943,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--eta", type=parse_duration, help="time still needed, e.g. 90m"
     )
     describe.add_argument("--needs", help="ports, browser, containers, ...")
-    describe.add_argument("--run", help="run folder")
     describe.add_argument(
         "--state", choices=STATES, help="only without lifecycle hooks"
     )
