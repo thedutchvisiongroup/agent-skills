@@ -40,10 +40,12 @@ clean context, independence or real parallel time, not by default.
 
 ### 1. Prepare
 
-- Ask everything you need in one round: goal, what "done" means, constraints,
-  forbidden areas, and whether the user stays available. For work without the
+- Ask everything you need, bundled: goal, what "done" means, constraints,
+  forbidden areas, and whether the user stays available. Another round only for
+  what the answers raise. For work without the
   user, follow `references/unattended-runs.md` from here on.
 - Look at the machine and the other sessions: `agentrun machine`, `agentrun ps`.
+  A session without hooks does not show up in `ps`.
 - List the agents that exist here and now. Definitions differ per machine.
 
 ### 2. Plan
@@ -64,7 +66,7 @@ clean context, independence or real parallel time, not by default.
   two or three are worth it.
 - Give each worker a complete contract (`references/dispatching.md`). It knows
   nothing but what you write down.
-- After each result: `agentrun status`, log decisions in `decisions.md`, and move
+- After each result: `agentrun status <run>`, log decisions in `decisions.md`, and move
   on. Do not redo or shadow the work of a running agent.
 
 ### 4. Review
@@ -74,13 +76,13 @@ clean context, independence or real parallel time, not by default.
   the fixes. See `references/reviews.md`.
 - Reviewers read recorded evidence. They run a single deciding test for a
   concrete doubt, never the full suite.
-- After three fix rounds without approval the plan is wrong, not the code. Stop
-  that task.
+- When the third review still finds blockers, the plan is wrong, not the code.
+  Stop that task and take its work out (`references/commits.md`).
 
 ### 5. Finish
 
-- Integrate, then run the full checks once on the final version:
-  `agentrun check -- <command>`.
+- Integrate, then run the full checks on that version: `agentrun check -- <command>`.
+  When later fixes change the code, run them once more at the very end.
 - Final review of the whole change and the mandatory `simple-code-checker` run,
   in parallel. For a single task the task review is the final review.
 - Stop servers, browsers and containers you started. Write `summary.md` from

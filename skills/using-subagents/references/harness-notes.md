@@ -34,11 +34,13 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
 - `CLAUDE_CODE_TOOL_MEMORY_LIMIT` caps all shell commands of a session together.
   The TDVG settings set 8 GB. `agentrun` commands have their own cap. If the
   harness cannot apply it, only `claude --debug` tells.
-- Unattended: choose a permission mode that does not prompt, and let the rest be
-  denied instead of waited on, with
+- Unattended: choose a permission mode that does not prompt (Shift+Tab switches it in a
+  running session). Better, before the start: let the rest be denied instead of waited
+  on, with
   `claude --settings '{"permissions":{"denyInsteadOfPrompting":true}}'`. Start with
-  `CLAUDE_CODE_RETRY_WATCHDOG=1` to keep retrying and wait for a usage reset. A
-  failed login still ends the run.
+  `CLAUDE_CODE_RETRY_WATCHDOG=1` to keep retrying and wait for a usage reset. A running
+  conversation goes on under new flags with `claude --continue`. A failed login still
+  ends the run.
 
 ## OpenCode
 
@@ -46,8 +48,18 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
   setting for nesting is `experimental.subagent_depth`.
 - There is no to-do tool. The run folder holds the state.
 - An `ask` permission waits forever when nobody is there; `opencode run` rejects it
-  instead. For the night set such rules to `allow` or `deny`, or start with
-  `--auto`, which approves whatever is not denied.
+  instead and goes on. The TDVG rules ask for `rm` and `git push`. `--auto` approves
+  everything that is not denied, those two included, so use it only with a policy in the
+  user's own configuration. A policy wins from every rule and from `--auto`:
+
+  ```jsonc
+  "policies": [
+    { "action": "tool.use", "resource": "shell:git push *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf *", "effect": "deny" }
+  ]
+  ```
+- The TDVG orchestrator may not run `check` and `heavy` itself, because those run any
+  command. It has `implementer` run the full checks and reads the record.
 - Shell commands stop after 2 minutes by default. Pass a longer `timeout`, or
   `background: true` for long ones.
 - Sessions live in a background service and turns resume after a restart. No resume

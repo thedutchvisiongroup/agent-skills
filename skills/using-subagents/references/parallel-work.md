@@ -22,9 +22,12 @@ conflicts, waiting and rework.
 
 - Dispatch a task when its own dependencies are done. Waiting for a whole batch
   leaves agents idle behind the slowest one.
-- Review a finished task while independent tasks go on. Findings that block go to
-  the front of the queue. A task that builds on the reviewed work waits for the
-  verdict.
+- Review a finished task while independent tasks go on, if it is committed: a commit
+  stays the same while others write. Reviewers then read `git show <hash>`, not the
+  files in the folder, and leave a doubt that needs a test run to you. Without commits,
+  the next writer waits for the reviews.
+- Fixes go to the front of the queue, but still one writer at a time. A task that
+  builds on the reviewed work waits for the verdict.
 - Wait for everything only before integration, the full checks and the final review.
 - Use waiting time to prepare contracts, not to build ahead on a guess.
 
@@ -48,27 +51,12 @@ from the branch of this run, not from the default branch, and one at a time.
 | Tests while another agent edits | Failures that belong to nobody | Focused tests during work, full checks when writers are idle |
 | `devbox run` twice at once, Devbox older than 0.20.0 | Both share one script file: commands fail, or end without running ([issue 3025](https://github.com/jetify-com/devbox/issues/3025)) | One call at a time: `devbox run -- sh -c 'a & b & wait'`. A pass without output is not a pass |
 | Formatter or `lint --fix` on everything | Rewrites files of others | Only on your own files |
-| Package installs | Lockfile and `node_modules` change under running tests | One owner, before the others start |
+| Package installs | Lockfile and `node_modules` change under running tests | One owner, while nobody else writes or tests |
 | Commits by several agents | `index.lock` errors, or files of others in your commit | See `commits.md` |
 | Dev servers and browsers | Port conflicts, forgotten processes | One owner per port; stop them (`machine-safety.md`) |
 | Snapshots and generated code | Overwritten results | One owner, or a last integration task |
 
-## Time lost without a reason
-
-- Running the full suite in every seat. The implementer runs focused tests, and the
-  affected tests once at the end. Reviewers read evidence. The full suite runs once
-  per integrated version.
-- Running a command again because its output was cut off. Write long output to a
-  file; `agentrun` does that for you.
-- Researching or exploring the same thing in several agents. Do it once and pass
-  the path of the report.
-- Review seats one after the other. They judge the same version, so start them
-  together.
-- Polling. Let the harness wake you.
-- Waiting for the user on something that was foreseeable. Ask it before the start.
-
 ## Integrate
 
-1. Check that no two tasks changed the same file. If they did, stop and resolve it.
-2. Bring in one task at a time and run the affected tests on each result.
-3. Run the full checks once on the final version.
+Check first that no two tasks changed the same file; if they did, stop and resolve it.
+Then bring in one task at a time (`commits.md`), and run the full checks at the end.

@@ -8,7 +8,8 @@ Every dispatch pays for a fresh system prompt, a contract and a report. It pays
 off when the worker's reading and test output would flood your context, when the
 work needs an independent look, or when tasks really run side by side. It does
 not pay off for a few lines, for work that needs the conversation, or for a
-decision that is still open. Group small coupled edits into one task.
+decision that is still open. Group small edits into one task, also unrelated ones: a
+typo or a changed setting is not worth a worker and a review of its own.
 
 Good size for a task: one outcome, specified on one page, with checks that prove
 it. Larger means open decisions inside the task; smaller means overhead.
@@ -44,28 +45,21 @@ List the agents that exist now and read their descriptions. For TDVG work:
 | Final simplicity check | `simple-code-checker` |
 | Reading and searching | the harness's read-only explorer |
 
-If a required agent is missing, tell the user and agree on a replacement. Do not
-silently use a general agent, and do not write agent definitions yourself.
+If a required agent is missing, that work is blocked until the user agrees on a
+replacement. Do not silently use a general agent, and do not write agent definitions
+yourself.
 
 Use a strong model for planning, review and debugging, and a cheaper one for
 mechanical, fully specified work. Name the choice in the plan.
 
 ## The plan
 
-Copy `templates/plan.md`. It must answer:
+Copy `templates/plan.md` and fill in every section. `reviews.md` explains the tiers
+and which exceptions need a yes in advance. Know what the full test suite costs in
+minutes and memory; the schedule of the whole run depends on it.
 
-- What is the goal and how do we see it is reached?
-- Which tasks, in which order, touching which files?
-- Which exact commands test one behaviour, the affected part and everything?
-- Which review tier does each task get, and why? (`reviews.md`)
-- What may be done without asking: commit, push, open a PR, install packages?
-- When do we stop? For example a deadline, or a budget.
-- Which tasks may skip new tests or the test review, with the reason and the
-  other check that replaces it? Those are two separate exceptions, and both need
-  a yes in advance.
-
-Present the outline in chat with the path to the file. Mention the run folder;
-ask about its location only when the user wants it elsewhere.
+Present the outline in chat with the path to the file. Mention the run folder; ask
+about its location only when the user wants it elsewhere.
 
 ## Changing an approved plan
 

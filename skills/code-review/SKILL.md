@@ -22,7 +22,6 @@ A review accepting unexamined author claims is not independent verification. Jud
 
 - Check lint/types/format/tests applicability. Reuse only revision/fingerprint-, scope-, command/result-, version- and environment-matching evidence, with attribution. Bare “passes” is insufficient.
 - Analyze independently: reusing outputs never means accepting the author's correctness/design verdict. Run a focused check for a concrete doubt. In delegated work NEVER run the full suite: it runs once per version, and missing or outdated evidence is a finding for the coordinator. In direct work, run what is missing yourself.
-- On a machine shared with other agents, run suites, builds and browsers through `agentrun` (skill `using-subagents`): it caps memory and lets one heavy command run at a time.
 - Distinguish executed, reused, missing and inapplicable checks. Absence of tooling is not automatic N/A; explain gaps and resolve missing decisions.
 - Validate each clarification item against explicit user-confirmed delegation answers. Return NEEDS_CONTEXT when a missing answer changes your verdict; otherwise name your assumption in the report and continue. Direct work asks the user.
 - Never duplicate code/TDD/security seats already scheduled by coordinator. Return located signals to it; direct or explicitly approved unscheduled handoffs may invoke specialists within nesting/permissions.
@@ -166,7 +165,7 @@ Verify each applicable category through qualified evidence or execution; never s
    | `Cargo.toml` | `cargo clippy`, `cargo fmt --check`, `cargo test` |
    | `go.mod` | the project's lint command, `go test ./...` |
 
-2. **Verify Everything Applicable:** assess qualified evidence or execute missing/current checks and focused doubts. Formatting is check-only.
+2. **Verify Everything Applicable:** assess qualified evidence and run a focused check for a doubt. Run missing checks yourself in direct work only; in delegated work report them. Formatting is check-only.
    - Linting
    - Type checking (if available)
    - Formatting check (if available) — run the formatter in CHECK mode only. NEVER apply formatting.
@@ -392,8 +391,7 @@ If you catch yourself thinking:
 - "LGTM, looks fine" — Verify evidence and analyze code, not author optimism
 - "Tests probably pass" — You didn't verify
 - "I don't need lint evidence" — Phase 2 still requires applicable checks
-- "These tests look flaky, let me analyze them" — Out of scope. Hand off to `test-driven-development`.
-- "Coverage looks low, let me check the gaps" — Out of scope. Hand off to `test-driven-development`.
+- "These tests look flaky, let me analyze them" or "Coverage looks low, let me check the gaps" — Out of scope unless your contract says "code and tests". Hand off to `test-driven-development`.
 - "I'll just fix this typo myself" — You NEVER edit code. Report it.
 - "The user will appreciate me fixing it" — They asked for a review, not an edit
 - "This dead code might be needed later" — Version control keeps history. Report it.

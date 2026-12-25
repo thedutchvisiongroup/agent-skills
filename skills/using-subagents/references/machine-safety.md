@@ -22,30 +22,37 @@ agentrun heavy --timeout 45m -- npm run build   # needs its output, so never reu
 agentrun heavy --mem 4G -- npx playwright test
 ```
 
-Both run the command in its own memory-capped group: at most 65% of the RAM and
-always leaving 15% free. A command that needs more is killed, the machine and the
-other sessions go on. One such command runs at a time per machine; the others wait
-in line. Limits per machine are in `~/.config/agent-runs/config.json` and belong to
-the user:
+Both run the command in its own memory-capped group: at most 65% of the RAM, and it
+only starts with a cap that leaves 15% free. A command that needs more is killed, the
+machine and the other sessions go on. If other programs grow meanwhile and half of that
+reserve is gone, the command is stopped too. One such command runs at a time per
+machine; the others wait in line. Limits per machine are in
+`~/.config/agent-runs/config.json` and belong to the user:
 
 ```json
 { "heavy_percent": 65, "free_percent": 15 }
 ```
 
 `check` remembers a pass. Running it again on unchanged code returns at once with
-`REUSED PASS`. Use `--again` when something outside the code changed, such as a
-database or a service. Use `heavy` when you need what the command produces.
+`REUSED PASS`. Git does not see everything: use `--again` after changing `.env`,
+installed packages, a database or a service, and put variables inside the command:
+`check -- env MODE=ci npm test`. Several steps in one check: `check -- sh -c 'npm run
+lint && npm test'`. Use `heavy` when you need what the command produces.
+
+Without `--mem` a command starts as soon as 2 GiB is available, with whatever is free at
+that moment. When you know what a suite needs, reserve it: `--mem 7G` waits until that
+much is free instead of starting too small.
 
 The full output goes to a log file; you see the end of it. Default limits: 30
-minutes to wait in line, 30 minutes to run. Start long commands in the background
-when your harness limits how long a command may take.
+minutes to wait in line, 30 minutes to run. That is longer than most harnesses let a
+command take, so start it in the background or pass a long timeout.
 
 | Exit code | Meaning | Do |
 | --- | --- | --- |
 | 69 | The cap cannot be enforced here | Run only light checks, report the rest as not run |
 | 75 | No turn, or too little free memory | Free what you started, or do other work and try later |
-| 137 | Killed, most likely at the memory cap | Fewer workers. Not a larger cap |
-| 143 | Time limit | Smaller part, or find out why it hangs |
+| 137 | Killed, most likely at the memory cap | Fewer workers. If the printed cap was small because the machine was busy: `--mem` |
+| 143 | Stopped; the last lines say why | Time limit: a smaller part, or find out why it hangs. Memory of the machine: free something first. Log too large: find the loop |
 
 ## Workers
 
@@ -77,6 +84,10 @@ give containers their own limit:
 - your own: `docker run --rm --memory 2g --memory-swap 2g …`;
 - of the project: `mem_limit` in the compose file. That is a project change, so
   propose it.
+
+Exit code 137 from `docker compose exec` means the limit of the container, not that of
+`agentrun`. And when the client stops, at a time limit for example, the tests inside go
+on: look with `docker compose top app` and stop them before you start again.
 
 `agentrun machine` lists containers without a limit. Do not stop, change or prune
 containers you did not start.

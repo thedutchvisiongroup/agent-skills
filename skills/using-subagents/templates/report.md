@@ -18,7 +18,7 @@ Files, or commit hashes with BASE. Mention anything that differs from the brief.
 
 ## Evidence
 - New behaviour: the test, how it failed before, and that it passes now.
-- Final check: the path of the `agentrun check` record.
+- Final check: the `record:` path that `agentrun check` printed.
 - Not verified: what, and why.
 
 ## Tests that changed meaning

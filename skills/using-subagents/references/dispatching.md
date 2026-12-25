@@ -4,22 +4,27 @@ A worker starts with an empty context. Whatever you do not write down, it guesse
 
 ## The contract
 
-Put the task in `<run>/<Tn-name>/brief.md` and point the worker at it. Use the
-matching template for the message itself. A named agent already knows its method;
-give it the task, not the method.
+The brief in `<run>/<Tn-name>/brief.md` says what must become true. The message, from
+the matching template, says how to work here and points to the brief. A named agent
+already knows its method; give it the task, not the method.
 
-| Part | Content |
-| --- | --- |
-| Objective | One task, one sentence |
-| Requirements | What must be true afterwards, in checkable terms, with the user's decisions |
-| Context | Where it fits, interfaces to follow, files to start from as `path:line` |
-| Scope | What it may touch, what others are working on now |
-| Commands | The exact commands for one test, the affected tests, and lint and types |
-| Authority | Whether it may commit (`commits.md`), install packages, use a browser |
-| Output | The path of its report and the short status message |
+| Part | Where | Content |
+| --- | --- | --- |
+| Objective | brief | One task, one sentence |
+| Requirements | brief | What must be true afterwards, in checkable terms, with the user's decisions |
+| Context | brief | Where it fits, interfaces to follow, files to start from as `path:line` |
+| Scope | message | What it may touch, what others are working on now |
+| Commands | message | The exact commands for one test, the affected tests, and lint and types |
+| Authority | message | Whether it may commit (`commits.md`), install packages, use a browser |
+| Output | message | The path of its report |
 
 Leave out the full plan, the conversation and other tasks; they pull the worker
-into decisions that are yours. Hand over paths instead of pasted files.
+into decisions that are yours. Hand over paths instead of pasted files. Explore or
+research something once and pass the path of the report.
+
+An agent without a role prompt of its own also needs the rules that ours carry: test
+first, no questions to the user, no agents of its own, a report with `status:` and a
+short answer.
 
 ## Status messages
 

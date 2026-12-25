@@ -20,7 +20,8 @@ Longest chain: [T1 → T3]. Side by side: [T2 with T3, because …], or nothing.
 
 - One behaviour: `[command]`
 - Affected part: `[command]`
-- Everything, once per integrated version: `agentrun check -- [command]`
+- Everything, once per integrated version: `agentrun check --mem [need] -- [command]`,
+  takes about [minutes] and [GB]
 - Workers for tests at most: [number]
 
 ## Allowed without asking

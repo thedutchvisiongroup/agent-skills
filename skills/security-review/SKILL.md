@@ -21,8 +21,6 @@ A security review that only skims code is not a review. It is a liability.
 
 Reuse documented tooling/research within an approved batch only after checking revision/fingerprint, scope, commands/results, dependencies/tools and environment. Sources must be current: advisory status can change without code changes, so verify freshness and attribute evidence. Gaps/staleness/unresolved doubt require focused checks/current research. NEVER rerun a full test suite for a security review.
 
-On a machine shared with other agents, run suites, builds and browsers through `agentrun` (skill `using-subagents`): it caps memory and lets one heavy command run at a time.
-
 Independently map trust boundaries and trace dataflow; output reuse never replaces analysis. Delegated matching confirmed answers satisfy gate items; return `NEEDS_CONTEXT` when a missing answer changes your verdict, otherwise name your assumption in the report and continue. Return cross-discipline signals to coordinator without duplicating scheduled seats.
 
 ## Advisory-Only — Non-Negotiable
@@ -293,6 +291,8 @@ If any box is unchecked: GO BACK and research.
 4. **Online Research Log** — what you researched, sources, and how each changed a finding.
 
 5. **Could NOT Verify** — items that need runtime evidence, deployment context, or unavailable data. Explicitness here is a feature, not a weakness.
+
+   Also list the vulnerability classes and languages you left out as not applicable, each with its reason.
 
 6. **Code-Review Handoff** — non-security observations worth a `code-review` pass (one line each, no analysis).
 

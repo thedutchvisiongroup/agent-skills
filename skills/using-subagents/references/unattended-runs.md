@@ -6,11 +6,11 @@ leaves.
 
 ## Before the user leaves
 
-Go through this together, in one go:
+Start a dry run of the slowest check right away, and go through this list while it runs:
 
 - [ ] The plan is approved, with review tiers, exceptions and stop conditions.
-- [ ] All foreseeable questions are asked. Read every brief once with the question
-      "what would I want to ask here?".
+- [ ] All foreseeable questions are asked. Write every brief now, also of later tasks,
+      and ask what you would want to know when working from it.
 - [ ] Permissions are settled: may workers commit, may you push or open a PR,
       may packages be installed? Commit signing and hooks work without a prompt
       (`commits.md`).
@@ -19,7 +19,8 @@ Go through this together, in one go:
 - [ ] `agentrun machine` is healthy: budget, disk, cap works. On a laptop: on the
       charger, lid open, and suspend off for the session, for example by starting it
       under `systemd-inhibit --what=sleep:idle`.
-- [ ] Tests, services and a dry run of the first commands work now.
+- [ ] Tests and services work now. Containers that do heavy work have a memory limit, or
+      the user accepts the risk (`machine-safety.md`).
 - [ ] There is more independent work than one chain, so a blocked task does not
       block the night.
 
@@ -32,10 +33,14 @@ Never use a tool that waits for the user. Decide yourself, or park.
 | | Examples | Do |
 | --- | --- | --- |
 | **Decide** | Naming, structure inside a module, order of tasks, a test approach, a library function that already exists in the project | Choose the simplest option that fits the plan and the code. Log it |
-| **Park** | Product behaviour, scope, public interfaces and data formats, a new dependency, lower quality or security, deleting data, anything outside this branch or machine | Log the question with your advice. Continue with tasks that do not depend on it |
+| **Park** | Product behaviour, scope, interfaces and data formats that others already use, a new dependency, lower quality or security, deleting data, anything outside this branch or machine | Log the question with your advice. Continue with tasks that do not depend on it |
 
 The test is: can the user undo this tomorrow by reverting one commit, without
 anything being lost or sent? If not, park.
+
+Parking a question does not have to stop the task. When there is a cautious option that
+the user can widen later, build that one and put the question in the summary: leave the
+e-mail addresses out of the export, and ask.
 
 `decisions.md`, one entry each:
 
@@ -52,7 +57,8 @@ anything being lost or sent? If not, park.
 - Keep the state in files: reports, `decisions.md`, commits. Update
   `agentrun set` at each phase.
 - Every command has a time limit. Without `agentrun`, use `timeout 10m …`.
-- The same failure twice: stop repeating it. Park the task with what you tried.
+- The same failure twice: stop repeating it. Park the task with what you tried, and
+  take its unfinished work out before the next task starts (`commits.md`).
 - Nothing changed state in a long time: find out why before you dispatch more.
 - Nothing left that is approved and unblocked: finish properly and stop. Do not
   invent work.
@@ -61,7 +67,7 @@ anything being lost or sent? If not, park.
 
 ## Resuming after a crash or restart
 
-1. `agentrun status`, `git status`, `git log`, `decisions.md`, `agentrun ps`.
+1. `agentrun status <run>`, `git status`, `git log`, `decisions.md`, `agentrun ps`.
 2. Trust files and commits, not your memory. A task without a report is not done;
    an interrupted command may have done half its work.
 3. Check what still runs before you start anything again: servers, containers, the
@@ -72,6 +78,5 @@ anything being lost or sent? If not, park.
 
 ## The summary in the morning
 
-`summary.md` from `templates/summary.md`, and the short version in chat: what is
-ready, what was not verified, which decisions you took, which are waiting, and what
-the user should do first.
+Fill in `templates/summary.md` and give the short version in chat: what is ready, what
+was not verified, and what the user should do first.

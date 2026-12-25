@@ -24,14 +24,15 @@ pixels wide in `artifacts/`, or a page it can open.
 ## Freeze first
 
 All seats of a task judge the same version. With commits that is `BASE..HEAD`;
-record `BASE` before you dispatch the implementer. Without commits nobody writes in
-that folder until the reviews are back.
+record `BASE` before you dispatch the implementer.
+When tasks alternate on one branch, give the hashes of this task instead of a range.
+Without commits nobody writes in that folder until the reviews are back.
 
 ## What a reviewer gets
 
 - the brief with the requirements, and the report of the implementer;
 - the exact change: the commit range, or the list of files;
-- where the evidence is: the record of `agentrun check`;
+- where the evidence is: the `record:` path that `agentrun check` printed;
 - its file: `<run>/<task>/review-code.md`, and which other seats are planned;
 - concerns the implementer raised.
 
@@ -57,7 +58,8 @@ Do not tell a reviewer what to ignore or how serious something is.
 3. The seats that had blocking findings check the fixes and what those fixes touch.
    They do not start over. A seat that approved looks again only when the fixes
    change what it judged.
-4. After three rounds without approval, stop: rethink the task or ask the user.
+4. When the third review still finds blockers, stop. Take the work out (`commits.md`)
+   and rethink the task with the user. In an unattended run, park it.
 
 Nothing builds on work with an open `Critical` or `Important` finding.
 
@@ -70,12 +72,13 @@ After integration, on one frozen version and side by side:
 - **Simplicity**, `simple-code-checker`: always, once, over all written work.
 
 Simplicity findings do not block. With the user present, show them and let the user
-choose. In an unattended run, apply the ones that have high impact and provably keep
-the behaviour, as a separate commit so each can be reverted. Park the rest in the
+choose. In an unattended run, apply only findings rated High that provably keep the
+behaviour, each as a separate commit so it can be reverted. Resume the implementer who
+wrote that code, or give them to one implementer as a small task. Park the rest in the
 summary.
 
-Changes after the final review get a check of those changes, not a new round of
-everything.
+Changes after the final review get a review of those changes, not a new round of
+everything, and the full checks run once more on the result.
 
 ## Exceptions
 

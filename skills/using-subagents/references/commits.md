@@ -52,10 +52,27 @@ git show --stat --format='%h %s' HEAD   # only your own files?
   own commit with `git revert`.
 - Report the hashes.
 
+## Work that was not accepted
+
+A blocked or rejected task leaves changes behind, and the next task would build on them
+and test them. Take them out first, without losing them:
+
+- **Committed**: the implementer reverts its own commits, `git revert --no-edit <hash>`.
+- **Not committed**: the implementer saves its own files as a patch and restores them.
+
+```bash
+git add -A -- <paths>
+git diff --cached --binary -- <paths> > <run>/<task>/artifacts/unfinished.patch
+git restore --source=HEAD --staged --worktree -- <paths>   # only after the patch exists
+```
+
+`git apply --index <patch>` brings it back. If the task changed a lockfile, install the
+packages again. Note the hashes or the patch in `decisions.md`.
+
 ## Review and integrate
 
 - Record `BASE=$(git rev-parse HEAD)` before each dispatch. Reviewers read
-  `git diff BASE..HEAD`, never `HEAD~1`.
+  `git diff BASE..HEAD`, never `HEAD~1`, or `git show <hashes>` when tasks alternate.
 - Committed is not accepted. Fixes are new commits.
 - Task branches are named `<type>/<slug>--<task>`. Merge them one at a time with
   `git merge --no-ff` and run the affected tests after each. Resolve a conflict by

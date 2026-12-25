@@ -93,7 +93,6 @@ Do not reconstruct identical baselines, tooling inventories or research per agen
 - Run/research again when code, configuration, dependencies or environment changed, evidence is missing/stale, or a concrete doubt is unanswered.
 - Use focused tests during the local cycle and fix rounds. A full suite runs once per version: in delegated work the implementer runs the affected tests and the coordinator runs the full suite after integration; in direct work you run it once at the end.
 - A delegated reviewer NEVER runs the full suite, a full coverage run or repeated runs of everything. It reads the recorded evidence, reads the tests, and runs the one test that settles a concrete doubt. Missing evidence is a finding for the coordinator.
-- On a machine shared with other agents, run suites, builds and browsers through `agentrun` (skill `using-subagents`): it caps memory and lets one heavy command run at a time. NEVER start a stress or load test without explicit approval for that test.
 - Use existing coverage/mutation tooling where relevant; report absent/inapplicable tools and unverified claims. Exceptions to new tests and to test review are separate, explicit, advance-approved plan decisions with reason and alternative verification. Never infer an exception from task size.
 
 ## The Six Phases
