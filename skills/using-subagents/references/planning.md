@@ -1,0 +1,77 @@
+# Planning
+
+How to split work, choose agents and get the plan approved.
+
+## Is delegation worth it
+
+Every dispatch pays for a fresh system prompt, a contract and a report. It pays
+off when the worker's reading and test output would flood your context, when the
+work needs an independent look, or when tasks really run side by side. It does
+not pay off for a few lines, for work that needs the conversation, or for a
+decision that is still open. Group small coupled edits into one task.
+
+Good size for a task: one outcome, specified on one page, with checks that prove
+it. Larger means open decisions inside the task; smaller means overhead.
+
+## Split along dependencies
+
+Two tasks belong together, or run one after the other, when they share:
+
+- **files**, including registries, routes, lockfiles, changelogs and generated code;
+- **knowledge**, such as the same pricing rule in two places;
+- **state**, such as a database, port, container or environment file;
+- **a decision** that is still open. Decide it in the plan, or two workers will
+  decide it differently.
+
+A feature and its tests are one task. An interface that others build on is its
+own task and goes first. Files that everything touches get one owner, or a last
+integration task.
+
+Write tasks as a small graph: `T3 depends on T1`. Find the longest chain and
+start it first; that chain decides the total time.
+
+## Choose agents
+
+List the agents that exist now and read their descriptions. For TDVG work:
+
+| Work | Agent |
+| --- | --- |
+| Tests and source, configuration, scripts, review fixes | `implementer` |
+| Review of code (and of tests, in the light tier) | `code-reviewer` |
+| Review of tests | `tdd-expert` |
+| Review of sensitive paths | `security-reviewer` |
+| Review of rendered UI | `ui-reviewer`, optional, needs screenshots or a browser |
+| Final simplicity check | `simple-code-checker` |
+| Reading and searching | the harness's read-only explorer |
+
+If a required agent is missing, tell the user and agree on a replacement. Do not
+silently use a general agent, and do not write agent definitions yourself.
+
+Use a strong model for planning, review and debugging, and a cheaper one for
+mechanical, fully specified work. Name the choice in the plan.
+
+## The plan
+
+Copy `templates/plan.md`. It must answer:
+
+- What is the goal and how do we see it is reached?
+- Which tasks, in which order, touching which files?
+- Which exact commands test one behaviour, the affected part and everything?
+- Which review tier does each task get, and why? (`reviews.md`)
+- What may be done without asking: commit, push, open a PR, install packages?
+- When do we stop? For example a deadline, or a budget.
+- Which tasks may skip new tests or the test review, with the reason and the
+  other check that replaces it? Those are two separate exceptions, and both need
+  a yes in advance.
+
+Present the outline in chat with the path to the file. Mention the run folder;
+ask about its location only when the user wants it elsewhere.
+
+## Changing an approved plan
+
+Ask again when the change touches what the user agreed to: goal, scope,
+behaviour, guarantees, review tier, exceptions or permissions.
+
+Decide yourself, and note it in `decisions.md`, when it only touches execution:
+the order, splitting or merging tasks inside the scope, another model, one more
+worker, or repeating a failed dispatch in another form.

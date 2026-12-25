@@ -339,6 +339,12 @@ def cmd_machine(args: argparse.Namespace) -> None:
     holder = heavy_holder()
     print(f"heavy queue: {describe_holder(holder) if holder else 'free'}")
     print(f"load: {os.getloadavg()[0]:.1f} over the last minute")
+    pressure = Path("/proc/pressure/memory")
+    if pressure.exists():
+        stalled = re.search(r"full .*avg60=([\d.]+)", pressure.read_text())
+        print(
+            f"memory pressure: {stalled[1]}% stalled in the last minute (healthy: below 1%)"
+        )
     disk = shutil.disk_usage(Path.cwd())
     print(f"disk: {gib(disk.free)} free of {gib(disk.total)}")
     for battery in Path("/sys/class/power_supply").glob("BAT*"):

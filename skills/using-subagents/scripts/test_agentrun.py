@@ -437,6 +437,7 @@ class MachineTests(AgentRunTestCase):
         self.assertIn("testhost", output)
         self.assertRegex(output, r"heavy commands may use \d+(\.\d)? GiB")
         self.assertIn("heavy queue: free", output)
+        self.assertRegex(output, r"memory pressure: \d+(\.\d+)?% stalled")
 
 
 class SessionTests(AgentRunTestCase):

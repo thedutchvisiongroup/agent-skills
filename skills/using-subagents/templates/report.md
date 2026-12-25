@@ -1,45 +1,34 @@
-# Sub-agent Report Template
+# Report structure
 
-Sub-agents write their full report to the report-file path given in their delegation prompt, using this structure. The orchestrator points each dispatch at its own report file inside the approved run directory (see `references/work-plan.md` — the storage location is confirmed with the user before execution).
+Only the first three lines are required. Leave out sections that do not apply, and
+keep the rest short: facts and paths, no retelling of the brief.
 
-Delete sections the delegation prompt marks optional; do not invent new top-level sections.
-
+```markdown
+---
+status: DONE
 ---
 
-# Report: [TASK NAME]
+# [Task]
 
-- **Status:** DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
-- **Date:** [date]
-- **Sub-agent:** [agent type/name used]
+## Result
+What works now, per requirement of the brief.
 
-## Summary
+## Changes
+Files, or commit hashes with BASE. Mention anything that differs from the brief.
 
-[2–4 sentences: what was done and the outcome]
+## Evidence
+- New behaviour: the test, how it failed before, and that it passes now.
+- Final check: the path of the `agentrun check` record.
+- Not verified: what, and why.
 
-## Work performed
+## Tests that changed meaning
+Expectations, mocks or snapshots you corrected, with the requirement that proves it.
 
-[What was implemented / investigated / reviewed — per requirement or per question from the task brief]
+## Concerns and questions
 
-## Files changed
+## Handoff
+Things outside this task, one line each with `path:line`.
 
-[path — what changed, one line each. Explorers: "none (read-only)"]
-
-## Test evidence
-
-[Revision/commit or content fingerprint, scope, tool/dependency versions and environment. Real RED/GREEN commands/output, refactor/fix checks and relevant full final checks. Distinguish executed/reused evidence with references. Record separate new-test/test-review exceptions and alternatives; justify test-contract corrections against requirements. Reviewers assess applicability independently and report probes/unverified claims.]
-
-## Self-review findings
-
-[Issues the sub-agent found and fixed during its own self-review, or "none"]
-
-## Findings (reviewers only)
-
-[file:line, what, why it matters, severity (Critical | Important | Minor), recommendation — grouped by severity]
-
-## Concerns
-
-[Anything the orchestrator should know: doubts, risks, deviations from the brief, surprises in the codebase]
-
-## Handoff notes
-
-[Out-of-scope observations worth another pass, one line each — e.g. "possible security issue at src/auth/login.ts:44". No analysis here — the orchestrator routes these.]
+## Round 2
+Per finding: what you changed and which test covers it. The new check record.
+```
