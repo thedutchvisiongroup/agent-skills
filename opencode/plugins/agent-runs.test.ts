@@ -95,6 +95,30 @@ describe("agent-runs plugin", () => {
     });
   });
 
+  it("keeps waiting until every open question is answered", async () => {
+    const asked: [string, object][] = [
+      started("child"),
+      started("grandchild"),
+      ["permission.asked", { sessionID: "child" }],
+      ["permission.asked", { sessionID: "grandchild" }],
+      ["permission.replied", { sessionID: "child" }],
+    ];
+    expect((await run(asked)).state.state).toBe("waiting");
+    const answered: [string, object][] = [...asked, ["permission.replied", { sessionID: "grandchild" }]];
+    expect((await run(answered)).state.state).toBe("working");
+  });
+
+  it("keeps the reason of a failure when a subagent ends later, until the session starts again", async () => {
+    const failed: [string, object][] = [
+      started("root"),
+      started("child"),
+      ["session.execution.failed", { sessionID: "root", error: { type: "provider.quota", message: "limit reached" } }],
+      succeeded("child"),
+    ];
+    expect((await run(failed)).state).toMatchObject({ state: "stopped", error: "provider.quota: limit reached" });
+    expect((await run([...failed, started("root")])).state.state).toBe("working");
+  });
+
   it("adds the same machine rules to every model request", async () => {
     const { contextHook } = await run([started("root")]);
     const requests = [{ sessionID: "root", system: [] as { text: string }[] }, { sessionID: "child", system: [] as { text: string }[] }];

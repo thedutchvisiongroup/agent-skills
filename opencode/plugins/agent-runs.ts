@@ -49,7 +49,8 @@ function agentrun(event: Record<string, unknown>): Promise<string> {
 
 async function setup(ctx: Context): Promise<() => void> {
   const running = new Map<string, Set<string>>(); // root session → running sessions
-  const waiting = new Set<string>(); // root sessions with an open question
+  const waiting = new Map<string, Set<string>>(); // root session → sessions with an open question
+  const failures = new Map<string, string>(); // root session → why it stopped
   const reported = new Map<string, number>();
 
   async function rootOf(sessionID: string): Promise<Session> {
@@ -58,9 +59,15 @@ async function setup(ctx: Context): Promise<() => void> {
     return session;
   }
 
-  async function report(root: Session, error?: string): Promise<void> {
-    const busy = running.get(root.id)?.size;
-    const state = error ? "failed" : waiting.has(root.id) ? "waiting" : busy ? "started" : "finished";
+  async function report(root: Session): Promise<void> {
+    const error = failures.get(root.id);
+    const state = error
+      ? "failed"
+      : waiting.get(root.id)?.size
+        ? "waiting"
+        : running.get(root.id)?.size
+          ? "started"
+          : "finished";
     reported.set(root.id, Date.now());
     await agentrun({
       hook_event_name: state,
@@ -77,14 +84,17 @@ async function setup(ctx: Context): Promise<() => void> {
     const change = CHANGES[type];
     if (!change) return;
     const root = await rootOf(sessionID);
-    const active = running.get(root.id) ?? new Set();
-    running.set(root.id, active);
+    const active = members(running, root.id);
+    const asking = members(waiting, root.id);
     if (change === "start") active.add(sessionID);
     if (change === "end") active.delete(sessionID);
-    if (change === "ask") waiting.add(root.id);
-    if (change === "answer" || (change === "end" && sessionID === root.id)) waiting.delete(root.id);
-    const failed = type === "session.execution.failed" && sessionID === root.id;
-    await report(root, failed ? `${data.error?.type}: ${data.error?.message}` : undefined);
+    if (change === "ask") asking.add(sessionID);
+    if (change === "answer" || change === "end") asking.delete(sessionID);
+    if (sessionID === root.id && change === "start") failures.delete(root.id);
+    if (sessionID === root.id && type === "session.execution.failed") {
+      failures.set(root.id, `${data.error?.type}: ${data.error?.message}`);
+    }
+    await report(root);
   }
 
   // Asked once, so the text stays identical and the prompt cache keeps working.
@@ -106,6 +116,12 @@ async function setup(ctx: Context): Promise<() => void> {
     }
   })().catch(() => {});
   return () => controller.abort();
+}
+
+function members(sets: Map<string, Set<string>>, root: string): Set<string> {
+  const found = sets.get(root) ?? new Set<string>();
+  sets.set(root, found);
+  return found;
 }
 
 const CHANGES: Record<string, "start" | "end" | "ask" | "answer"> = {
