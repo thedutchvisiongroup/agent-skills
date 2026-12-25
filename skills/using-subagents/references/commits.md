@@ -61,13 +61,17 @@ and test them. Take them out first, without losing them:
 - **Not committed**: the implementer saves its own files as a patch and restores them.
 
 ```bash
-git add -A -- <paths>
-git diff --cached --binary -- <paths> > <run>/<task>/artifacts/unfinished.patch
-git restore --source=HEAD --staged --worktree -- <paths>   # only after the patch exists
+mkdir -p <run>/<task>/artifacts &&
+git add -A -- <paths> &&
+git diff --cached --binary --no-ext-diff --no-textconv --no-color -- <paths> > <patch> &&
+git apply --check --reverse --index <patch> &&
+git restore --source=HEAD --staged --worktree -- <paths>
 ```
 
-`git apply --index <patch>` brings it back. If the task changed a lockfile, install the
-packages again. Note the hashes or the patch in `decisions.md`.
+`<patch>` is `<run>/<task>/artifacts/unfinished.patch`. Keep the `&&`: the files may
+only go once Git has accepted the patch. `git apply --index <patch>` brings them back.
+If the task changed a lockfile, install the packages again. Note the hashes or the
+patch in `decisions.md`.
 
 ## Review and integrate
 
