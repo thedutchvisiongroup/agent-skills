@@ -486,14 +486,19 @@ def run_capped(
 def code_tree(root: Path) -> str | None:
     """Git tree hash of the working files, untracked ones included.
 
-    None when Git cannot vouch for them: no repository, or a submodule with
-    uncommitted work, of which the tree holds only the commit.
+    None when Git cannot vouch for them: no repository, a submodule with
+    uncommitted work or a nested clone, of which the tree holds only the commit.
     """
     index = git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=root)
-    status = git("status", "--porcelain=v2", "--ignore-submodules=none", cwd=root)
+    status = git(
+        *("status", "--porcelain=v2", "--ignore-submodules=none"),
+        "--untracked-files=all",  # lists files, and folders only for nested clones
+        cwd=root,
+        env=os.environ | {"GIT_OPTIONAL_LOCKS": "0"},
+    )
     if not index or status is None:
         return None
-    if re.search(r"^[12u] \S+ S.(M.|.U)", status, re.MULTILINE):
+    if re.search(r"^[12u] \S+ S.(M.|.U)|^\? .*/\"?$", status, re.MULTILINE):
         return None
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "index"
@@ -768,7 +773,7 @@ def cmd_ps(args: argparse.Namespace) -> None:
 
 def request_line(text: object) -> str:
     """First line of a prompt or title, without what looks like a key or token."""
-    line = str(text).strip().split("\n")[0]
+    line = str(text).strip().split("\n")[0][:1000]
     line = re.sub(r"(?=\w*\d)(?=\w*[A-Za-z])\w{20,}", "***", line)
     return line[:100]
 

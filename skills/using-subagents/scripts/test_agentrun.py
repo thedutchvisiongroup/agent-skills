@@ -52,7 +52,7 @@ class AgentRunTestCase(unittest.TestCase):
         self, name: str, remote: str = "git@github.com:Acme/Demo.git"
     ) -> Path:
         repo = self.tmp / name
-        repo.mkdir()
+        repo.mkdir(parents=True)
         self.git(repo, "init", "-q", "-b", "main")
         self.git(repo, "remote", "add", "origin", remote)
         (repo / "code.txt").write_text("one\n")
@@ -318,6 +318,12 @@ class HeavyCommandTests(AgentRunTestCase):
         self.ok("check", "--", *self.count_run)
         self.assertEqual(self.runs(), 3)
 
+    def test_a_nested_clone_is_never_vouched_for(self):
+        self.make_repo("demo/tools/nested")
+        self.ok("check", "--", *self.count_run)
+        self.ok("check", "--", *self.count_run)
+        self.assertEqual(self.runs(), 2)
+
     def test_check_never_reuses_a_failure(self):
         failing = ("sh", "-c", f"echo run >> {self.counter}; echo boom; exit 3")
         for _ in range(2):
@@ -342,11 +348,13 @@ class HeavyCommandTests(AgentRunTestCase):
         self.assertEqual(self.runs(), 1)
 
     def test_fingerprinting_leaves_the_git_index_alone(self):
-        (self.repo / "code.txt").write_text("two\n")
+        # Even a refresh takes index.lock, which makes another agent's commit fail.
+        os.utime(self.repo / "code.txt", (1, 1))
         (self.repo / "untracked.txt").write_text("new\n")
-        before = self.git(self.repo, "status", "--porcelain")
+        index = self.repo / ".git" / "index"
+        before = index.read_bytes()
         self.ok("check", "--", "true")
-        self.assertEqual(self.git(self.repo, "status", "--porcelain"), before)
+        self.assertEqual(index.read_bytes(), before)
 
     def test_heavy_always_runs(self):
         self.ok("heavy", "--", *self.count_run)
@@ -566,6 +574,11 @@ class SessionTests(AgentRunTestCase):
         line = self.line("acme--demo")
         self.assertNotIn("a1B2a1B2", line)
         self.assertIn("for feat/export-to-csv-file", line)
+
+    def test_a_very_long_word_does_not_slow_the_session_down(self):
+        started = time.monotonic()
+        self.hook("UserPromptSubmit", prompt="x" * 60_000)
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_a_damaged_session_file_does_not_hide_the_others(self):
         self.hook("UserPromptSubmit", prompt="Fix the export")
