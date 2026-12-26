@@ -72,17 +72,43 @@ e-mail addresses out of the export, and ask.
 For every run that takes longer than about an hour, also when the user is around. It
 tells the user that the work goes on, and it makes you look for a stuck worker.
 
-Right after the first dispatch, set a repeating timer of one hour with the scheduler of
-the harness (`harness-notes.md`) and this prompt:
+Right after the first dispatch, write its time in `plan.md` and set a repeating timer of
+one hour with the scheduler of the harness (`harness-notes.md`) and this prompt:
 
 ```
-Hourly update of run <run>. Run `agentrun status <run>` and `agentrun ps`. Tell the user
-in at most six lines: finished since the last update, running now and last active when,
-waiting or parked, and the expected end. Act on a stuck worker of this run, then go on.
+Hourly update of run <run>. Run `date`, `agentrun status <run>` and `agentrun ps`, and
+read the sizes and the first dispatch in <run>/plan.md. Calculate the progress as "The
+hourly update" in references/unattended-runs.md of the skill using-subagents says. Tell
+the user in at most six lines: percentage done and to go, hours left and expected end,
+finished since the last update, running now and last active when, waiting or parked. Pass
+the time left to `agentrun set --eta`. Act on a stuck worker of this run, then go on.
 ```
+
+Start with the progress, in the language of the user:
+
+```
+03:00 — about 40% done, 60% to go. About 3 hours left, expected end around 06:00.
+```
+
+- **Done**: the sizes of the accepted tasks, plus half the size of a task that is built
+  but not accepted yet, divided by all sizes in the plan. A task that is still being built
+  counts as zero.
+- **Hours left**: the time since the first dispatch × the part to go ÷ the part done. Do
+  not estimate from how long a person would need. Leave out time in which the run stood
+  still. Make it longer when the work left can run less side by side than the work done.
+- **Below 20% done** the pace says little: give a range and call it a rough guess. At 0%,
+  keep the expected end that `agentrun ps` shows, unless you know it is wrong.
+- **Parked work** stays in the total. Say which part waits for the user, and give the hours
+  and the end for the rest, with the finish included.
+- **Clock times** are in the time zone of the user, from the plan: `TZ=<zone> date`. A
+  server often runs on UTC. If you do not know the zone, name the one you use.
+- When the plan grows, add the new tasks with a size. The percentage may drop; say why.
+  Never change a size to make the progress look better.
+
+Rules for every update:
 
 - Give the update as a normal chat message, also when nothing changed. Say so then.
-- Base it on those two commands, not on what you remember.
+- Base it on those commands and `plan.md`, not on what you remember.
 - A long turn of your own delays the timer: it fires when you are idle. Dispatch in the
   background and end your turn.
 - Remove the timer when the run is finished or stopped.

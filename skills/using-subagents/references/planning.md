@@ -39,6 +39,10 @@ integration task.
 Write tasks as a small graph: `T3 depends on T1`. Find the longest chain and
 start it first; that chain decides the total time.
 
+Give every task a size of 1, 2, 4 or 8, compared with the other tasks and with its
+review included. The finish (integration, full checks, final review) gets one too. The
+hourly update calculates the percentage done from these sizes.
+
 ## Choose agents
 
 List the agents that exist now and read their descriptions. For TDVG work:

@@ -10,11 +10,13 @@
 
 ## Tasks
 
-| Task | Agent | Files | Depends on | Review tier and why |
-| --- | --- | --- | --- | --- |
-| T1 [name] | implementer | [paths] | - | [light / standard / sensitive: reason] |
+| Task | Size | Agent | Files | Depends on | Review tier and why |
+| --- | --- | --- | --- | --- | --- |
+| T1 [name] | [1 / 2 / 4 / 8] | implementer | [paths] | - | [light / standard / sensitive: reason] |
+| Finish: integration, full checks, final review | [1 / 2 / 4 / 8] | - | - | all | - |
 
 Longest chain: [T1 → T3]. Side by side: [T2 with T3, because …], or nothing.
+First dispatch: [output of `date`, filled in when it happens]
 
 ## Checks
 
@@ -36,7 +38,7 @@ Longest chain: [T1 → T3]. Side by side: [T2 with T3, because …], or nothing.
 
 ## The user is
 
-[available / away from … until …]
+[available / away from … until …], time zone [Europe/Amsterdam]
 
 ## Stop when
 

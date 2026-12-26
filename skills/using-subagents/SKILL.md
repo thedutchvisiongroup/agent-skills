@@ -67,7 +67,8 @@ clean context, independence or real parallel time, not by default.
 - Give each worker a complete contract (`references/dispatching.md`). It knows
   nothing but what you write down.
 - When the run takes longer than about an hour, set a timer after the first dispatch and
-  give the user an update in the chat every hour (`references/unattended-runs.md`).
+  give the user an update in the chat every hour, with the percentage done, the hours
+  left and the expected end (`references/unattended-runs.md`).
 - After each result: `agentrun status <run>`, log decisions in `decisions.md`, and move
   on. Do not redo or shadow the work of a running agent.
 
