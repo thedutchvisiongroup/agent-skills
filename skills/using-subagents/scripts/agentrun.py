@@ -75,6 +75,31 @@ def fail(message: str, code: int = 2) -> None:
     raise SystemExit(code)
 
 
+SECRETS = re.compile(
+    r"""(?ix)
+    (                       # NAME= or --name, where the name says it is a secret
+        (?<![\w-]) (--)?
+        (?= [\w-]* (?:key|token|secret|pass(?:word|wd|phrase)?|credentials?) (?![a-z]) )
+        (?= ([\w-]+) ) \3    # the whole name at once: no slow search in long words
+        (?: = | (?(2) [\s\0]+ | (?!) ) )
+    )
+    (?: '[^'\0]*' | "[^"\0]*" | [^\s\0'"]+ )
+    | (://[^\s\0/:@]*:) [^\s\0/@]+ (?=@)
+    | \b(?:sk-|gh[opsu]_|github_pat_|glpat-|xox[a-z]-|akia|eyj)[\w.-]{12,}
+    """
+)
+
+
+def hide_secrets(text: str) -> str:
+    """Best effort: values of names like API_TOKEN, logins in URLs, known key formats."""
+    return SECRETS.sub(lambda found: f"{found[1] or found[4] or ''}***", text)
+
+
+def command_line(command: list[str]) -> str:
+    """The command as text to store and show; hidden before quoting splits a value."""
+    return shlex.join(hide_secrets("\0".join(command)).split("\0"))
+
+
 # --- project and run folders ------------------------------------------------
 
 
@@ -545,13 +570,13 @@ def cmd_heavy(args: argparse.Namespace) -> None:
         fail(f"not started, {problem}", 69)
 
     root = project_root()
-    shown = shlex.join(command)
+    shown = command_line(command)
     folder = project_dir(root) / "checks" / HOST
     DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder.mkdir(parents=True, exist_ok=True)
     where = os.path.relpath(Path.cwd(), root)
     # Per worktree: installed packages and .env files differ, and Git ignores them.
-    key = f"{root}\0{where}\0{shown}"
+    key = f"{root}\0{where}\0{shlex.join(command)}"
     command_id = hashlib.sha256(key.encode()).hexdigest()[:8]
 
     def record_path(tree: str) -> Path:
@@ -716,7 +741,7 @@ def own_session(root: Path) -> tuple[Path, str]:
 def cmd_set(args: argparse.Namespace) -> None:
     root = project_root()
     changes = {
-        key: value
+        key: hide_secrets(value)
         for key in ("goal", "needs", "state")
         if (value := getattr(args, key)) is not None
     }
@@ -778,7 +803,7 @@ def cmd_ps(args: argparse.Namespace) -> None:
 
 def request_line(text: object) -> str:
     """First line of a prompt or title, without what looks like a key or token."""
-    line = str(text).strip().split("\n")[0][:1000]
+    line = hide_secrets(str(text).strip().split("\n")[0][:1000])
     line = re.sub(r"(?=\w*\d)(?=\w*[A-Za-z])\w{20,}", "***", line)
     return line[:100]
 

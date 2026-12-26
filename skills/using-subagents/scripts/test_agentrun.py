@@ -12,6 +12,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -263,6 +264,26 @@ class HeavyCommandTests(AgentRunTestCase):
         record_path = str(Path(record["log"]).with_suffix(".json"))
         self.assertIn(record_path, output)
         self.assertIn(record_path, self.ok("check", "--", "sh", "-c", "echo 14 passed"))
+
+    def test_secrets_on_the_command_line_are_not_stored_or_shown(self):
+        secrets = ("s3cret-one", "s3cret-two", "s3cret-three", "s3cret-four")
+        one, two, three, four = secrets
+        command = (
+            *("env", f"API_TOKEN={one}", "MODE=ci", "sh", "-c"),
+            f"DB_PASSWORD='{two}' true --max-tokens=5 --api-key {three}",
+            f"https://user:{four}@example.com/x",
+        )
+        output = self.ok("check", "--", *command) + self.ok("check", "--", *command)
+        stored = self.record()["command"]
+        for secret in secrets:
+            self.assertNotIn(secret, output + stored)
+        for kept in ("MODE=ci", "--max-tokens=5", "example.com/x"):
+            self.assertIn(kept, stored)
+
+    def test_commands_that_differ_only_in_a_secret_are_different_commands(self):
+        for value in ("one", "two"):
+            self.ok("check", "--", "env", f"API_TOKEN={value}", *self.count_run)
+        self.assertEqual(self.runs(), 2)
 
     def test_check_reuses_a_pass_of_unchanged_code(self):
         self.ok("check", "--", *self.count_run)
@@ -586,6 +607,17 @@ class SessionTests(AgentRunTestCase):
         folder.mkdir()
         (folder / "claude-x.json").write_text('{"updated": "yesterday"}')
         self.assertIn("Fix the export", self.ps())
+    def test_hiding_secrets_stays_fast_on_strange_input(self):
+        started = time.monotonic()
+        for text in (
+            "key-" * 50_000,
+            "--key " * 50_000,
+            "://" * 50_000,
+            "a='" * 50_000,
+        ):
+            load_script().hide_secrets(text)
+        self.assertLess(time.monotonic() - started, 5)
+
 
     def test_changes_to_a_session_wait_for_each_other(self):
         self.hook("SessionStart", source="startup")
@@ -744,6 +776,10 @@ class SessionTests(AgentRunTestCase):
         self.assertIn("heavy --", self.hook("context", "opencode"))
         self.hook("started", "opencode", title="Fix the export")
         self.assertIn("working", self.line("Fix the export"))
+    def test_a_secret_in_a_goal_is_not_shown_to_other_sessions(self):
+        self.ok("set", "--goal", "Import with TOKEN=abc123", "--state", "working")
+        self.assertNotIn("abc123", self.line("Import with TOKEN="))
+
         self.hook("failed", "opencode", error="quota")
         self.assertIn("quota", self.line("Fix the export"))
 
