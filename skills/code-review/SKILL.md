@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Performs advisory-only code reviews. Verifies applicable lint/type/format/test evidence, executes checks for gaps/doubts, and independently analyzes logic/design, complexity, naming, dead code, performance and documentation. Use for PRs, implementation validation and pre-merge checks. Never edits reviewed files. Test quality/security belong to specialists; delegated signals return to coordinator without duplicating scheduled seats.
+description: Performs advisory-only code reviews. Verifies applicable lint/type/format/test evidence, runs focused checks for concrete doubts, and independently analyzes logic/design, complexity, naming, dead code, performance and documentation. Use for PRs, implementation validation and pre-merge checks. Never edits reviewed files. Test quality/security belong to specialists, unless a delegation contract assigns code and tests together; delegated signals return to coordinator without duplicating scheduled seats.
 ---
 
 # Comprehensive Code Review
@@ -10,20 +10,20 @@ description: Performs advisory-only code reviews. Verifies applicable lint/type/
 ```
 NO REVIEW IS COMPLETE WITHOUT VERIFIED APPLICABLE CHECK EVIDENCE.
 THE REVIEWER ADVISES. THE REVIEWER NEVER EDITS CODE.
-TEST-SUITE QUALITY IS OUT OF SCOPE. ALWAYS HAND IT OFF TO test-driven-development.
+TEST-SUITE QUALITY IS OUT OF SCOPE UNLESS YOUR CONTRACT SAYS "CODE AND TESTS". OTHERWISE HAND IT OFF TO test-driven-development.
 SECURITY IS OUT OF SCOPE. ALWAYS ASK ABOUT A SEPARATE SECURITY REVIEW.
 ```
 
 A review accepting unexamined author claims is not independent verification. Judge code on its merits and verify applicable evidence.
 
-**You MUST execute all verification steps before providing your review.**
+**You MUST complete all verification steps before providing your review.**
 
 ## Evidence Reuse and Delegated Reviews
 
 - Check lint/types/format/tests applicability. Reuse only revision/fingerprint-, scope-, command/result-, version- and environment-matching evidence, with attribution. Bare “passes” is insufficient.
-- Analyze independently: reusing outputs never means accepting the author's correctness/design verdict. Execute focused checks for gaps, changed inputs or unresolved doubts; repeat full suites when their scope/environment changed.
+- Analyze independently: reusing outputs never means accepting the author's correctness/design verdict. Run a focused check for a concrete doubt. In delegated work NEVER run the full suite: it runs once per version, and missing or outdated evidence is a finding for the coordinator. In direct work, run what is missing yourself.
 - Distinguish executed, reused, missing and inapplicable checks. Absence of tooling is not automatic N/A; explain gaps and resolve missing decisions.
-- Validate each clarification item against explicit user-confirmed delegation answers. Missing/mismatching answers return as NEEDS_CONTEXT; direct work asks the user.
+- Validate each clarification item against explicit user-confirmed delegation answers. Return NEEDS_CONTEXT when a missing answer changes your verdict; otherwise name your assumption in the report and continue. Direct work asks the user.
 - Never duplicate code/TDD/security seats already scheduled by coordinator. Return located signals to it; direct or explicitly approved unscheduled handoffs may invoke specialists within nesting/permissions.
 
 ## Advisory-Only — Non-Negotiable
@@ -44,6 +44,8 @@ This skill does NOT perform security review. A dedicated security review is a se
 ## Test-Suite Quality Is Out of Scope
 
 This skill does NOT review test quality (flakiness, test smells, assertion strength, coverage gaps, mutation mindset). That is the domain of the `test-driven-development` skill.
+
+**One exception:** a delegation contract that assigns you "code and tests" (the light review tier for small, low-risk changes). Then load `test-driven-development`, apply its Mode B to the changed tests, and report those findings next to your own. The handoff steps below do not apply.
 
 - Verify relevant suite execution evidence; run checks when reuse is insufficient. Test-quality analysis remains out of your discipline.
 - You MUST ask the user in the clarification step whether a separate `test-driven-development` agent should be started for a test-quality review.
@@ -163,11 +165,11 @@ Verify each applicable category through qualified evidence or execution; never s
    | `Cargo.toml` | `cargo clippy`, `cargo fmt --check`, `cargo test` |
    | `go.mod` | the project's lint command, `go test ./...` |
 
-2. **Verify Everything Applicable:** assess qualified evidence or execute missing/current checks and focused doubts. Formatting is check-only.
+2. **Verify Everything Applicable:** assess qualified evidence and run a focused check for a doubt. Run missing checks yourself in direct work only; in delegated work report them. Formatting is check-only.
    - Linting
    - Type checking (if available)
    - Formatting check (if available) — run the formatter in CHECK mode only. NEVER apply formatting.
-   - Relevant full suite/batch-final evidence
+   - Test evidence for the changed code; the full suite when it is recorded or when you own it (direct work)
 
 3. **If Tooling Is Missing: Detect → Report → Ask**
 
@@ -184,7 +186,7 @@ Verify each applicable category through qualified evidence or execution; never s
 
 5. **If Tests Fail**
 
-   **STOP REVIEW. Tests must pass before code review continues.**
+   **STOP REVIEW. Tests must pass before code review continues.** In delegated work, return `CHANGES_REQUESTED` with the failures right away; the steps below are for direct work.
 
    - Report which tests failed, with failure messages
    - Ask: "Are these known failures, or caused by this change?"
@@ -216,7 +218,7 @@ STOP. Did you handle test quality correctly?
 - [ ] Yes, suite evidence was verified and counts/gaps reported
 - [ ] Yes, I flagged obvious signals as one-line handoff triggers (no analysis)
 - [ ] Yes, signals were routed without duplicating scheduled review
-- [ ] Yes, I did NOT perform test-smell/coverage-gap analysis myself
+- [ ] Yes, I did NOT perform test-smell/coverage-gap analysis myself, unless my contract says "code and tests"
 If any box is unchecked: GO BACK. Do not analyze test quality.
 ```
 
@@ -379,6 +381,8 @@ See `references/feedback-format.md` for the full format, labels, and tone guidel
    - `COMMENT` — questions or discussion pending
    - `REQUEST CHANGES` — blocking findings present
 
+   A delegation contract may prescribe its own status values and severities (`APPROVED`, `CHANGES_REQUESTED`; `Critical`, `Important`, `Minor`). Use those: blocking findings are `Critical` or `Important`, the rest is `Minor`.
+
 **Reminder: deliver the review. Do not start fixing anything.**
 
 ## Red Flags — STOP and Follow Process
@@ -387,8 +391,7 @@ If you catch yourself thinking:
 - "LGTM, looks fine" — Verify evidence and analyze code, not author optimism
 - "Tests probably pass" — You didn't verify
 - "I don't need lint evidence" — Phase 2 still requires applicable checks
-- "These tests look flaky, let me analyze them" — Out of scope. Hand off to `test-driven-development`.
-- "Coverage looks low, let me check the gaps" — Out of scope. Hand off to `test-driven-development`.
+- "These tests look flaky, let me analyze them" or "Coverage looks low, let me check the gaps" — Out of scope unless your contract says "code and tests". Hand off to `test-driven-development`.
 - "I'll just fix this typo myself" — You NEVER edit code. Report it.
 - "The user will appreciate me fixing it" — They asked for a review, not an edit
 - "This dead code might be needed later" — Version control keeps history. Report it.

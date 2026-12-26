@@ -2,7 +2,7 @@
 
 The complete checklist for a thorough review, mirroring the six phases of `SKILL.md`. Copy it, track it, and do not skip items — a checklist without tracking is decoration.
 
-**Reminder: you advise, you never edit. Security AND test-suite quality are out of scope — see the handoff items below.**
+**Reminder: you advise, you never edit. Security AND test-suite quality are out of scope — see the handoff items below. Only a contract that says "code and tests" makes the tests yours.**
 
 ## Contents
 
@@ -55,6 +55,8 @@ Tests:   [ ] PASS  [ ] FAIL (___ passed, ___ failed, ___ skipped)
 ## Phase 3: Test Suite — Hand Off Quality
 
 Test-suite quality (flakiness, test smells, assertion strength, coverage gaps, mutation mindset) is OUT OF SCOPE — owned by the `test-driven-development` skill.
+
+**Contract says "code and tests"?** Replace this phase by Mode B of `test-driven-development` and report those findings with your own.
 
 - [ ] Applicable suite evidence verified; executed/reused attribution and counts reported
 - [ ] Obvious signals flagged as ONE-LINE handoff triggers (no analysis):

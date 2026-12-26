@@ -1,12 +1,170 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_TOOL_MEMORY_LIMIT": "8G"
+  },
   "permissions": {
-    "ask": ["Bash(rm -rf *)", "Bash(rm -fr *)"],
+    "allow": [
+      "Read(~/.local/share/agent-runs/**)",
+      "Edit(~/.local/share/agent-runs/**)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py machine)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py status)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py status *)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py ps)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py ps *)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py new *)",
+      "Bash(python3 ~/.agents/skills/using-subagents/scripts/agentrun.py set *)"
+    ],
+    "ask": [
+      "Bash(rm -rf *)",
+      "Bash(rm -fr *)"
+    ],
     "deny": [
       "Read(**/.env.keys)",
       "Bash(git push *--force*)",
       "Bash(git push *-f)",
-      "Bash(git push *-f *)"
+      "Bash(git push *-f *)",
+      "Bash(git push * +*)",
+      "Bash(git -C * push *--force*)",
+      "Bash(git -C * push *-f)",
+      "Bash(git -C * push *-f *)",
+      "Bash(git -C * push * +*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.agents/skills/using-subagents/scripts/agentrun.py hook claude 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

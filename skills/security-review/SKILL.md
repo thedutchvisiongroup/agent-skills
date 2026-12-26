@@ -19,9 +19,9 @@ A security review that only skims code is not a review. It is a liability.
 
 ## Applicable Evidence Reuse
 
-Reuse documented tooling/research within an approved batch only after checking revision/fingerprint, scope, commands/results, dependencies/tools and environment. Sources must be current: advisory status can change without code changes, so verify freshness and attribute evidence. Gaps/staleness/unresolved doubt require focused checks/current research.
+Reuse documented tooling/research within an approved batch only after checking revision/fingerprint, scope, commands/results, dependencies/tools and environment. Sources must be current: advisory status can change without code changes, so verify freshness and attribute evidence. Gaps/staleness/unresolved doubt require focused checks/current research. NEVER rerun a full test suite for a security review.
 
-Independently map trust boundaries and trace dataflow; output reuse never replaces analysis. Delegated matching confirmed answers satisfy gate items. Return cross-discipline signals to coordinator without duplicating scheduled seats.
+Independently map trust boundaries and trace dataflow; output reuse never replaces analysis. Delegated matching confirmed answers satisfy gate items; return `NEEDS_CONTEXT` when a missing answer changes your verdict, otherwise name your assumption in the report and continue. Return cross-discipline signals to coordinator without duplicating scheduled seats.
 
 ## Advisory-Only — Non-Negotiable
 
@@ -158,11 +158,11 @@ STOP. Did you handle tooling correctly?
 If any box is unchecked: GO BACK and complete it.
 ```
 
-### Phase 3: Language Deep-Dive (MANDATORY per detected language)
+### Phase 3: Language Deep-Dive (once per language and version)
 
-**Language-specific vulnerability patterns evolve faster than your training data. You MUST research them online.**
+**Language-specific vulnerability patterns evolve faster than your training data. Your knowledge of them needs a current source.**
 
-For EVERY language/ecosystem detected in Phase 1 that is actually present in the reviewed scope:
+Do this for every language/ecosystem in the reviewed scope whose code handles untrusted input, secrets, permissions or memory. Once per language and version is enough: reuse research recorded in the same run or project, and list a language you skip with the reason.
 
 1. Validate current language-specific patterns using new or qualified documented sources; investigate unresolved questions online under the research protocol.
    Canonical examples (non-exhaustive — always verify online):
@@ -178,7 +178,7 @@ For EVERY language/ecosystem detected in Phase 1 that is actually present in the
 
 ```
 STOP. Did you complete the deep-dive?
-- [ ] Yes, I researched online for EVERY detected language in scope
+- [ ] Yes, every relevant language has current research, new or reused, and each skipped language has a reason
 - [ ] Yes, I applied the researched patterns to the code
 - [ ] Yes, I told the user what I researched and found
 If any box is unchecked: GO BACK and research.
@@ -196,7 +196,7 @@ If any box is unchecked: GO BACK and research.
 
 2. **The 11 Vulnerability Classes**
 
-   Work through ALL of them. Load each reference when you reach its class.
+   Consider ALL of them. First decide per class whether the reviewed code can touch it. Work through every class that applies and load its reference then; list the others with a one-line reason. When you doubt whether a class applies, it applies.
 
    | # | Class | Reference | Anchors |
    |---|-------|-----------|---------|
@@ -226,7 +226,7 @@ If any box is unchecked: GO BACK and research.
 ```
 STOP. Did you complete the systematic review?
 - [ ] Yes, I applied the dataflow method (sinks → sources → guards)
-- [ ] Yes, I worked through ALL 11 classes and loaded their references
+- [ ] Yes, I considered ALL 11 classes: worked through with their reference, or listed as not applicable with a reason
 - [ ] Yes, I checked business-logic abuse cases for the user's sensitive flows
 - [ ] Yes, every candidate has file:line, a trace, a mapping, severity AND confidence
 If any box is unchecked: GO BACK and finish the review.
@@ -292,6 +292,8 @@ If any box is unchecked: GO BACK and research.
 
 5. **Could NOT Verify** — items that need runtime evidence, deployment context, or unavailable data. Explicitness here is a feature, not a weakness.
 
+   Also list the vulnerability classes and languages you left out as not applicable, each with its reason.
+
 6. **Code-Review Handoff** — non-security observations worth a `code-review` pass (one line each, no analysis).
 
 7. **Verdict** (advisory — the user makes the call):
@@ -311,7 +313,7 @@ If you catch yourself thinking:
 - "Tools found nothing, we're done" — Tools miss entire classes. Phase 4 is mandatory
 - "It's internal, no attacker exists" — Note the exposure assumption and review anyway
 - "The linter/type-checker would catch it" — Those are not security tools
-- "I'll skip Phase 3, I know this language" — Patterns evolve. Research is mandatory
+- "I'll skip Phase 3, I know this language" — Patterns evolve. You need a current source, new or recorded
 - "Let me run this exploit to confirm" — You NEVER execute attacks. Describe them
 - "One vague finding won't hurt" — No finding without evidence
 
@@ -348,8 +350,8 @@ If you catch yourself thinking:
 |-------|---------------|------------------|
 | **1. Attack Surface** | Entry points, trust boundaries, assets, languages, sensitive files | Map complete; languages listed |
 | **2. Tooling** | Discover/run tools + scripts; report missing WITH benefit | All ran or reported; nothing installed; leads verified |
-| **3. Language Deep-Dive** | Online research per language; apply patterns | Researched, applied, user informed |
-| **4. Systematic Review** | Dataflow method; 11 classes; business logic | Every class checked; candidates have evidence + severity + confidence |
+| **3. Language Deep-Dive** | Current source per relevant language; apply patterns | Researched or reused, applied, user informed |
+| **4. Systematic Review** | Dataflow method; 11 classes; business logic | Every class checked or excluded with a reason; candidates have evidence + severity + confidence |
 | **5. Doubt Resolution** | Online research for triggers; advisory lookups | Doubts resolved; user informed; unverifiable isolated |
 | **6. Report** | Severity-grouped findings, research log, verdict | Advisory report delivered; nothing edited |
 

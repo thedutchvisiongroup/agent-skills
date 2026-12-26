@@ -31,7 +31,7 @@ Investigate new-behavior/reproduction tests that pass immediately. Characterizat
 Write minimal production code for approved behavior, then run focused tests and regressions. Never weaken tests to pass. Justify incorrect expectations against the specification and submit corrections to independent review.
 
 ### REFACTOR — Improve local structure while Green
-Clarify names and test/source structure inside role/task scope; rerun covering tests and avoid unrelated cleanup. Verify the relevant full suite at batch completion; reuse applicable unchanged-revision evidence.
+Clarify names and test/source structure inside role/task scope; rerun covering tests and avoid unrelated cleanup. Run the affected tests once at the end of the task. The full suite runs once per version, by whoever integrates.
 
 ### Tests-only role boundary
 A direct specialist delivers verified Red and reports required production behavior/seams to the user/implementer, never implements them. This role boundary does not impose agent swaps on the normal implementation cycle.
