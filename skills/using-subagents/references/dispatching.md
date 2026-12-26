@@ -8,6 +8,10 @@ The brief in `<run>/<Tn-name>/brief.md` says what must become true. The message,
 the matching template, says how to work here and points to the brief. A named agent
 already knows its method; give it the task, not the method.
 
+The templates use XML tags, so a worker can tell the task from its context, limits and
+output. Keep the tags as they are, and keep the text inside them short: every extra rule
+makes the others weaker.
+
 | Part | Where | Content |
 | --- | --- | --- |
 | Objective | brief | One task, one sentence |
@@ -55,8 +59,11 @@ fresh one when the approach failed or the worker lost its way.
 - Prepare the contracts of the next tasks, read finished reports, or wait. Do not
   investigate or build the same thing yourself.
 - Do not poll in a loop. Let the harness wake you, or wait on a condition.
-- A worker is stuck when neither its report, its files nor the heavy queue change
-  for longer than its longest command. Look at its output, then stop and re-brief it.
+- `agentrun ps` shows per worker when it was last active. A worker is stuck when that is
+  longer ago than its longest command and it does not wait in the heavy queue. Look at
+  its output, then stop and re-brief it.
+- Do not send a worker a message to ask whether it is alive. It reads messages between
+  two steps, so a stuck worker does not answer and a healthy one loses its thread.
 
 ## Your own context
 

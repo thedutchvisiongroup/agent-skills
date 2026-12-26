@@ -11,6 +11,14 @@ not pay off for a few lines, for work that needs the conversation, or for a
 decision that is still open. Group small edits into one task, also unrelated ones: a
 typo or a changed setting is not worth a worker and a review of its own.
 
+| Work | Agents in total, without the reviewers |
+| --- | --- |
+| A fact, a small change | none, or one |
+| A bounded feature or fix | one to three |
+| Several parts that can be described apart | four or more, each with its own responsibility |
+
+This counts the whole run, not what runs at once; `parallel-work.md` limits that.
+
 Good size for a task: one outcome, specified on one page, with checks that prove
 it. Larger means open decisions inside the task; smaller means overhead.
 
