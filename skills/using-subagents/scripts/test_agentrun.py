@@ -283,7 +283,7 @@ class HeavyCommandTests(AgentRunTestCase):
     def test_a_secret_argument_is_hidden_up_to_its_end(self):
         secret = 'ab\'c "horse"\nbattery'
         command = ("true", "--passphrase", secret, "--build-arg", f"SSH_KEY={secret}")
-        self.ok("check", "--", *command, "MODE=ci")
+        self.ok("check", "--", *command, f"-Ddb.password={secret}", "MODE=ci")
         stored = self.record()["command"]
         for part in ("ab", "horse", "battery"):
             self.assertNotIn(part, stored)
@@ -672,6 +672,7 @@ class SessionTests(AgentRunTestCase):
             for host in ("laptop", "testhost"):
                 path = self.data / "sessions" / host / f"claude-{number}.json"
                 path.write_text(json.dumps(session | {"host": "testhost"}))
+        (self.data / "sessions" / "laptop" / "deep.json").write_text("[" * 200_000)
         self.assertIn("Fix the export", self.ps())
         self.assertIn("unreadable session file", self.ps())
 

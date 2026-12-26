@@ -76,7 +76,7 @@ def fail(message: str, code: int = 2) -> None:
 
 
 SECRET_WORD = "(?:key|token|secret|pass(?:word|wd|phrase)?|_pwd|credentials?)(?![a-z])"
-SECRET_NAME = re.compile(rf"(?i)(?=[\w-]*{SECRET_WORD})[\w-]+")
+SECRET_NAME = re.compile(rf"(?i)(?=[\w.-]*{SECRET_WORD})[\w.-]+")
 SECRETS = re.compile(
     rf"""(?ix)
     (                       # NAME=, --name or "name": where the name says it is secret
@@ -734,7 +734,7 @@ def read_session(path: Path) -> dict | None:
     try:
         session = json.loads(path.read_text())
         return session if isinstance(session["updated"], (int, float)) else None
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None
 
 
