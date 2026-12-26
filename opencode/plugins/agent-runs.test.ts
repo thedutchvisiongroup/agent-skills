@@ -19,7 +19,7 @@ afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 const sessions: Record<string, object> = {
   root: { id: "root", title: "Fix the export", location: { directory: home } },
-  child: { id: "child", parentID: "root", location: { directory: home } },
+  child: { id: "child", parentID: "root", agent: "implementer", title: "T1 CSV export", location: { directory: home } },
   grandchild: { id: "grandchild", parentID: "child", location: { directory: home } },
 };
 
@@ -69,6 +69,21 @@ describe("agent-runs plugin", () => {
     const events = [started("root"), started("grandchild"), succeeded("root")];
     expect((await run(events)).state.state).toBe("working");
     expect((await run([...events, succeeded("grandchild")])).state.state).toBe("idle");
+  });
+
+  it("follows every subagent until it ends", async () => {
+    const events = [started("root"), started("child"), started("grandchild")];
+    const { workers } = (await run(events)).state;
+    expect(Object.values(workers)).toMatchObject([{ name: "implementer T1 CSV export" }, { name: "subagent" }]);
+    const ended = await run([...events, succeeded("child")]);
+    expect(Object.keys(ended.state.workers)).toEqual(["grandchild"]);
+  });
+
+  it("sees a model request of a subagent as its activity", async () => {
+    const { contextHook } = await run([started("root")]);
+    await contextHook({ sessionID: "child", system: [] });
+    for (let i = 0; i < 100 && !readState().workers.child; i++) await Bun.sleep(50);
+    expect(readState().workers.child.name).toBe("implementer T1 CSV export");
   });
 
   it("shows an open question of a subagent until it is answered", async () => {

@@ -589,6 +589,12 @@ class SessionTests(AgentRunTestCase):
             self.assertIn(expected, line)
         self.assertNotIn("with details", line)
 
+    def test_the_message_of_a_worker_does_not_replace_the_request(self):
+        self.hook("UserPromptSubmit", prompt="Fix the export")
+        message = "<task-notification>\n<task-id>a1</task-id>\n</task-notification>"
+        self.hook("UserPromptSubmit", prompt=message)
+        self.assertIn("Fix the export", self.line("acme--demo"))
+
     def test_something_that_looks_like_a_key_is_not_shown_to_other_sessions(self):
         key = "sk-proj-" + "a1B2" * 8
         self.hook("UserPromptSubmit", prompt=f"Use {key} for feat/export-to-csv-file")
@@ -601,12 +607,6 @@ class SessionTests(AgentRunTestCase):
         self.hook("UserPromptSubmit", prompt="x" * 60_000)
         self.assertLess(time.monotonic() - started, 5)
 
-    def test_a_damaged_session_file_does_not_hide_the_others(self):
-        self.hook("UserPromptSubmit", prompt="Fix the export")
-        folder = self.data / "sessions" / "laptop"
-        folder.mkdir()
-        (folder / "claude-x.json").write_text('{"updated": "yesterday"}')
-        self.assertIn("Fix the export", self.ps())
     def test_hiding_secrets_stays_fast_on_strange_input(self):
         started = time.monotonic()
         for text in (
@@ -618,6 +618,12 @@ class SessionTests(AgentRunTestCase):
             load_script().hide_secrets(text)
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_a_damaged_session_file_does_not_hide_the_others(self):
+        self.hook("UserPromptSubmit", prompt="Fix the export")
+        folder = self.data / "sessions" / "laptop"
+        folder.mkdir()
+        (folder / "claude-x.json").write_text('{"updated": "yesterday"}')
+        self.assertIn("Fix the export", self.ps())
 
     def test_changes_to_a_session_wait_for_each_other(self):
         self.hook("SessionStart", source="startup")
@@ -659,6 +665,83 @@ class SessionTests(AgentRunTestCase):
         self.hook("Stop", background_tasks=[], session_crons=[])
         self.assertIn("idle", self.line("acme--demo"))
 
+    def change_session(self, change) -> None:
+        (path,) = (self.data / "sessions" / "testhost").glob("*.json")
+        session = json.loads(path.read_text())
+        change(session)
+        path.write_text(json.dumps(session))
+
+    def worker(self, event: str, worker: str, **payload) -> None:
+        self.hook(event, agent_id=worker, agent_type="implementer", **payload)
+
+    def test_a_silent_worker_stands_out_next_to_a_busy_one(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.worker("SubagentStart", "w1")
+        self.worker("SubagentStart", "w2")
+
+        def an_hour_passes(session):
+            for worker in session["workers"].values():
+                worker["since"] -= 3600
+                worker["seen"] -= 3600
+
+        self.change_session(an_hour_passes)
+        self.worker("PostToolUse", "w2", tool_name="Bash")
+        silent, busy = sorted(
+            (line for line in self.ps().splitlines() if "implementer" in line),
+            key=lambda line: "active 0m ago" in line,
+        )
+        self.assertIn("running 1h00m, last active 1h00m ago", silent)
+        self.assertIn("running 1h00m, last active 0m ago", busy)
+
+    def test_a_finished_worker_disappears(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.worker("SubagentStart", "w1")
+        self.assertIn("implementer", self.ps())
+        self.worker("SubagentStop", "w1")
+        self.assertNotIn("implementer", self.ps())
+
+    def test_the_end_of_a_turn_tells_which_workers_run_and_on_what(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        for worker in ("w1", "w2"):
+            self.worker("SubagentStart", worker)
+        known = {"id": "w1", "type": "subagent", "description": "T1 CSV export"}
+        unknown = known | {"id": "w3", "description": "T3", "agent_type": "Explore"}
+        self.hook("Stop", background_tasks=[known, unknown, {"id": "b"}])
+        workers = [line for line in self.ps().splitlines() if "last active" in line]
+        self.assertEqual(
+            [line.partition(":")[0] for line in workers],
+            ["  - implementer T1 CSV export", "  - Explore T3"],
+        )
+
+    def test_compacting_changes_neither_state_nor_workers(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.worker("SubagentStart", "w1")
+        self.hook("SessionStart", source="compact")
+        self.assertIn("working", self.line("acme--demo"))
+        self.assertIn("implementer", self.ps())
+
+    def hook_of_a_harness_that_exits(self, event: str) -> None:
+        """The hook's parent is a process that is gone when this returns."""
+        body = {"session_id": "a", "hook_event_name": event, "cwd": str(self.repo)}
+        harness = "import subprocess, sys; subprocess.run(sys.argv[1:], check=True)"
+        hook = f"{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPT))} hook claude"
+        subprocess.run(
+            [sys.executable, "-c", harness, "sh", "-c", f"{hook} || true"],
+            env=self.env,
+            input=json.dumps(body),
+            text=True,
+            check=True,
+        )
+
+    def test_a_session_whose_process_died_at_work_shows_as_crashed(self):
+        self.hook_of_a_harness_that_exits("UserPromptSubmit")
+        self.assertIn("crashed", self.line("acme--demo"))
+
+    def test_an_idle_session_whose_process_is_gone_has_ended(self):
+        self.hook_of_a_harness_that_exits("SessionStart")
+        self.assertNotIn("acme--demo", self.ps())
+        self.assertIn("ended", self.line("acme--demo", "--all"))
+
     def test_a_failed_turn_shows_the_error(self):
         self.hook("StopFailure", error="authentication_failed")
         line = self.line("acme--demo")
@@ -692,6 +775,10 @@ class SessionTests(AgentRunTestCase):
         line = self.line("acme--demo")
         for expected in ("CSV export", "ETA", "browser, port 5173"):
             self.assertIn(expected, line)
+
+    def test_a_secret_in_a_goal_is_not_shown_to_other_sessions(self):
+        self.ok("set", "--goal", "Import with TOKEN=abc123", "--state", "working")
+        self.assertNotIn("abc123", self.line("Import with TOKEN="))
 
     def test_set_without_session_id_updates_the_session_in_this_worktree(self):
         self.hook(
@@ -745,15 +832,11 @@ class SessionTests(AgentRunTestCase):
         def text(output: dict) -> str:
             return output["injectSteps"][0]["systemMessage"]["systemMessage"]
 
-        self.assertIn("heavy --", text(self.antigravity("SessionStart")))
-        self.assertIn(
-            "heavy --",
-            text(self.antigravity("PreInvocation", "child", invocationNum=0)),
-        )
-        for conversation, number in (("root", 0), ("child", 1)):
-            output = self.antigravity(
-                "PreInvocation", conversation, invocationNum=number
-            )
+        for conversation, sets_a_goal in (("root", True), ("child", False)):
+            rules = text(self.antigravity("SessionStart", conversation))
+            self.assertIn("heavy --", rules)
+            self.assertEqual("set --goal" in rules, sets_a_goal)
+            output = self.antigravity("PreInvocation", conversation, invocationNum=0)
             self.assertEqual(output, {})
 
     def test_antigravity_session_is_idle_when_all_its_work_is_done(self):
@@ -765,6 +848,11 @@ class SessionTests(AgentRunTestCase):
         self.assertIn("working", self.line("Fix the export"))
         self.antigravity("Stop", fullyIdle=False)
         self.assertIn("working", self.line("Fix the export"))
+        self.antigravity("SessionStart", "a3431a40-32db", lastUserInput="")
+        self.assertIn("working", self.line("Fix the export"))
+        self.assertIn("last active", self.line("subagent a3431a40"))
+        self.antigravity("Stop", "a3431a40-32db", fullyIdle=True)
+        self.assertNotIn("a3431a40", self.ps())
         self.antigravity("Stop", fullyIdle=True)
         self.assertIn("idle", self.line("Fix the export"))
         self.antigravity(
@@ -776,10 +864,11 @@ class SessionTests(AgentRunTestCase):
         self.assertIn("heavy --", self.hook("context", "opencode"))
         self.hook("started", "opencode", title="Fix the export")
         self.assertIn("working", self.line("Fix the export"))
-    def test_a_secret_in_a_goal_is_not_shown_to_other_sessions(self):
-        self.ok("set", "--goal", "Import with TOKEN=abc123", "--state", "working")
-        self.assertNotIn("abc123", self.line("Import with TOKEN="))
-
+        worker = {"agent_id": "c1", "agent_type": "implementer"}
+        self.hook("started", "opencode", **worker)
+        self.assertIn("last active", self.line("implementer"))
+        self.hook("started", "opencode", **worker, agent_ended=True)
+        self.assertNotIn("implementer", self.ps())
         self.hook("failed", "opencode", error="quota")
         self.assertIn("quota", self.line("Fix the export"))
 

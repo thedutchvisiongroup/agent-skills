@@ -1,7 +1,8 @@
 /**
  * Connects OpenCode v2 to the agentrun script of the using-subagents skill:
  * every agent learns the rules of the shared machine, and every session shows
- * up in `agentrun ps`. Subagents count as work of their root session.
+ * up in `agentrun ps`. Subagents count as work of their root session, which also
+ * shows when each of them was last active.
  *
  * Never throws into the host: without the script or Python nothing happens.
  */
@@ -11,7 +12,13 @@ import { join } from "node:path";
 const SCRIPT = join(process.env.HOME ?? "", ".agents/skills/using-subagents/scripts/agentrun.py");
 const HEARTBEAT_MS = 60_000;
 
-type Session = { id: string; parentID?: string; title?: string; location: { directory: string } };
+type Session = {
+  id: string;
+  parentID?: string;
+  agent?: string;
+  title?: string;
+  location: { directory: string };
+};
 
 /** The part of the v2 plugin context this plugin uses. */
 type Context = {
@@ -51,15 +58,17 @@ async function setup(ctx: Context): Promise<() => void> {
   const running = new Map<string, Set<string>>(); // root session → running sessions
   const waiting = new Map<string, Set<string>>(); // root session → sessions with an open question
   const failures = new Map<string, string>(); // root session → why it stopped
-  const reported = new Map<string, number>();
+  const reported = new Map<string, number>(); // session → when it was last active
 
-  async function rootOf(sessionID: string): Promise<Session> {
-    let session = await ctx.session.get({ sessionID });
-    while (session.parentID) session = await ctx.session.get({ sessionID: session.parentID });
-    return session;
+  /** The session itself and the root session it works for. */
+  async function lookup(sessionID: string): Promise<{ session: Session; root: Session }> {
+    const session = await ctx.session.get({ sessionID });
+    let root = session;
+    while (root.parentID) root = await ctx.session.get({ sessionID: root.parentID });
+    return { session, root };
   }
 
-  async function report(root: Session): Promise<void> {
+  async function report(root: Session, session: Session, ended = false): Promise<void> {
     const error = failures.get(root.id);
     const state = error
       ? "failed"
@@ -68,13 +77,19 @@ async function setup(ctx: Context): Promise<() => void> {
         : running.get(root.id)?.size
           ? "started"
           : "finished";
-    reported.set(root.id, Date.now());
+    reported.set(session.id, Date.now());
+    const worker = session.id !== root.id && {
+      agent_id: session.id,
+      agent_type: [session.agent, session.title].filter(Boolean).join(" "),
+      agent_ended: ended,
+    };
     await agentrun({
       hook_event_name: state,
       session_id: root.id,
       cwd: root.location.directory,
       title: root.title,
       error,
+      ...worker,
     });
   }
 
@@ -83,7 +98,7 @@ async function setup(ctx: Context): Promise<() => void> {
     if (!sessionID) return;
     const change = CHANGES[type];
     if (!change) return;
-    const root = await rootOf(sessionID);
+    const { session, root } = await lookup(sessionID);
     const active = members(running, root.id);
     const asking = members(waiting, root.id);
     if (change === "start") active.add(sessionID);
@@ -94,7 +109,7 @@ async function setup(ctx: Context): Promise<() => void> {
     if (sessionID === root.id && type === "session.execution.failed") {
       failures.set(root.id, `${data.error?.type}: ${data.error?.message}`);
     }
-    await report(root);
+    await report(root, session, change === "end");
   }
 
   // Asked once, so the text stays identical and the prompt cache keeps working.
@@ -102,10 +117,9 @@ async function setup(ctx: Context): Promise<() => void> {
   await ctx.session.hook("context", async (event) => {
     const text = await rules;
     if (text) event.system.push({ type: "text", text });
-    rootOf(event.sessionID)
-      .then((root) => {
-        if (Date.now() - (reported.get(root.id) ?? 0) > HEARTBEAT_MS) return report(root);
-      })
+    if (Date.now() - (reported.get(event.sessionID) ?? 0) <= HEARTBEAT_MS) return;
+    lookup(event.sessionID)
+      .then(({ session, root }) => report(root, session))
       .catch(() => {});
   });
 

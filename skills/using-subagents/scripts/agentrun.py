@@ -680,6 +680,37 @@ def session_path(harness: str, session: str) -> Path:
     return SESSIONS / HOST / f"{harness}-{slugify(session)[-12:]}.json"
 
 
+def process(pid: int) -> tuple[str, int, str] | None:
+    """Name, parent and start time of a process, None when it does not exist."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    name, _, rest = text.partition("(")[2].rpartition(")")
+    fields = rest.split()
+    return name, int(fields[1]), fields[19]
+
+
+def harness_process() -> dict:
+    """The process that runs this session: the nearest parent that is not a shell."""
+    pid = os.getppid()
+    while pid > 1 and (found := process(pid)):
+        name, parent, started = found
+        if name == "systemd":  # the harness is gone already
+            break
+        if name not in ("sh", "bash", "dash", "zsh", "fish"):
+            return {"pid": pid, "pid_started": started}
+        pid = parent
+    return {}
+
+
+def process_is_gone(session: dict) -> bool:
+    if session.get("host") != HOST or "pid" not in session:
+        return False  # only the machine itself can tell
+    found = process(session["pid"])
+    return not found or found[2] != session["pid_started"]
+
+
 def read_session(path: Path) -> dict | None:
     try:
         session = json.loads(path.read_text())
@@ -688,7 +719,9 @@ def read_session(path: Path) -> dict | None:
         return None
 
 
-def update_session(path: Path, harness: str, root: Path, changes: dict) -> None:
+def update_session(
+    path: Path, harness: str, root: Path, changes: dict, event: dict | None = None
+) -> None:
     """Merge changes into a session file; hooks of one session run in parallel."""
     now = time.time()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -711,6 +744,10 @@ def update_session(path: Path, harness: str, root: Path, changes: dict) -> None:
         )
         if new["state"] != old["state"]:
             new["since"] = now
+        if event:
+            new |= harness_process()
+            running = workers_after(event, harness, old.get("workers", {}))
+            new["workers"] = {} if new["state"] in ("idle", "ended") else running
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(new, indent=2) + "\n")
         temporary.replace(path)
@@ -778,13 +815,25 @@ def describe_session(session: dict) -> str:
         parts.append(f"needs {plain(session['needs'], 60)}")
     if time.time() - session["updated"] > 600:
         parts.append(f"last seen {ago(session['updated'])} ago")
-    return "  ".join(parts)
+    lines = ["  ".join(parts)]
+    for worker in session.get("workers", {}).values():
+        name = " ".join(filter(None, (worker["name"], worker.get("task"))))
+        lines.append(
+            f"  - {plain(name)}: running {ago(worker['since'])}, "
+            f"last active {ago(worker['seen'])} ago"
+        )
+    return "\n".join(lines)
 
 
 def cmd_ps(args: argparse.Namespace) -> None:
     sessions = [
         session for path in SESSIONS.glob("*/*.json") if (session := read_session(path))
     ]
+    for session in sessions:
+        if process_is_gone(session):
+            left = {"working": "crashed", "waiting": "crashed", "idle": "ended"}
+            session["state"] = left.get(session["state"], session["state"])
+            session["workers"] = {}
     if not args.all:
         day_ago = time.time() - 24 * 3600
         sessions = [
@@ -801,6 +850,49 @@ def cmd_ps(args: argparse.Namespace) -> None:
     print(f"heavy queue on {HOST}: {describe_holder(holder) if holder else 'free'}")
 
 
+def workers_after(event: dict, harness: str, workers: dict) -> dict:
+    """The subagents that run after this event, by id, with their last activity."""
+    now = time.time()
+    if harness == "claude":
+        name = event["hook_event_name"]
+        if name == "Stop":  # comes with the list of what still runs
+            return {
+                task["id"]: {
+                    "name": task.get("agent_type") or "subagent",
+                    "since": now,
+                    "seen": now,
+                }
+                | workers.get(task["id"], {})
+                | {"task": request_line(task.get("description", ""))}
+                for task in event.get("background_tasks") or []
+                if task.get("type") == "subagent"
+            }
+        key, label = event.get("agent_id"), event.get("agent_type")
+        ended = name == "SubagentStop"
+    elif harness == "antigravity":
+        key = event["conversationId"] if in_subagent(event) else None
+        label = f"subagent {event['conversationId'][:8]}"  # no event has its name
+        ended = event["hookEventName"] == "Stop" and event.get("fullyIdle", True)
+    else:
+        key, label = event.get("agent_id"), event.get("agent_type")
+        ended = event.get("agent_ended")
+    if not key:
+        return workers
+    others = {other: worker for other, worker in workers.items() if other != key}
+    if ended:
+        return others
+    known = workers.get(key, {"since": now})
+    name = request_line(label or "") or "subagent"
+    return others | {key: known | {"name": name, "seen": now}}
+
+
+def workers_changed(before: dict, after: dict) -> bool:
+    """Whether a worker came or went, or was active after a while of silence."""
+    return before.keys() != after.keys() or any(
+        after[key]["seen"] - before[key]["seen"] >= HEARTBEAT_SECONDS for key in after
+    )
+
+
 def request_line(text: object) -> str:
     """First line of a prompt or title, without what looks like a key or token."""
     line = hide_secrets(str(text).strip().split("\n")[0][:1000])
@@ -813,8 +905,11 @@ def claude_changes(event: dict, old: dict) -> dict | None:
     name = event["hook_event_name"]
     tool = event.get("tool_name")
     if name == "UserPromptSubmit":
-        request = request_line(event.get("prompt", ""))
-        return {"state": "working", "request": request, "error": None}
+        prompt = event.get("prompt", "")
+        changes = {"state": "working", "error": None}
+        if not prompt.startswith("<task-notification>"):  # a worker, not the user
+            changes["request"] = request_line(prompt)
+        return changes
     if name == "PreToolUse" and tool == "AskUserQuestion":
         return {"state": "waiting", "waiting_for": "answer"}
     if name == "Notification" and event.get("notification_type") in (
@@ -832,6 +927,8 @@ def claude_changes(event: dict, old: dict) -> dict | None:
     if name == "Stop":
         pending = event.get("background_tasks") or event.get("session_crons")
         return {"state": "working" if pending else "idle"}
+    if name == "SessionStart" and event.get("source") == "compact":
+        return None
     if name == "StopFailure":
         return {"state": "stopped", "error": event.get("error", "unknown error")}
     return {
@@ -856,7 +953,9 @@ def antigravity_changes(event: dict, old: dict) -> dict | None:
         if event.get("terminationReason") == "ERROR":
             return {"state": "stopped", "error": event.get("error") or "unknown error"}
         return {"state": "idle" if event.get("fullyIdle", True) else "working"}
-    return {"state": "idle"} if name == "SessionStart" else None
+    if name == "SessionStart" and not in_subagent(event):
+        return {"state": "idle"}
+    return None
 
 
 def in_subagent(event: dict) -> bool:
@@ -890,19 +989,12 @@ def hook_output(harness: str, event: dict) -> str:
         output = {"hookEventName": name, "additionalContext": text}
         return json.dumps({"hookSpecificOutput": output}) if text else ""
     if harness == "antigravity":
-        # Injected steps stay in the conversation, so inject once per agent. No
-        # event marks the start of a subagent; its first model call comes closest.
-        name, text = event["hookEventName"], None
-        if name == "SessionStart":
-            text = SESSION_RULES
-        elif (
-            name == "PreInvocation"
-            and in_subagent(event)
-            and event.get("invocationNum") == 0
-        ):
-            text = MACHINE_RULES
+        # Injected steps stay in the conversation, so inject once per agent.
+        text = MACHINE_RULES if in_subagent(event) else SESSION_RULES
+        if event["hookEventName"] != "SessionStart":
+            return "{}"
         steps = [{"systemMessage": {"systemMessage": text}}]
-        return json.dumps({"injectSteps": steps} if text else {})
+        return json.dumps({"injectSteps": steps})
     return MACHINE_RULES if event["hook_event_name"] == "context" else ""
 
 
@@ -923,11 +1015,15 @@ def handle_hook(harness: str, event: dict) -> None:
         "antigravity": antigravity_changes,
         "opencode": opencode_changes,
     }[harness]
-    changes = read_changes(event, read_session(path) or {})
-    if changes:
+    old = read_session(path) or {}
+    changes = read_changes(event, old)
+    workers = old.get("workers", {})
+    if changes or workers_changed(workers, workers_after(event, harness, workers)):
         folder = Path(event.get("cwd") or Path.cwd())
         top = git("rev-parse", "--show-toplevel", cwd=folder)
-        update_session(path, harness, Path(top) if top else folder, changes)
+        update_session(
+            path, harness, Path(top) if top else folder, changes or {}, event
+        )
 
 
 def cmd_hook(args: argparse.Namespace) -> None:
