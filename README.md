@@ -107,7 +107,7 @@ agentrun check -- npm test        # tests/lint/types: geheugenlimiet, wachtrij, 
 agentrun heavy -- npm run build   # builds, browsers en ander zwaar werk: zelfde limiet, draait altijd
 agentrun new csv-export           # maakt een runmap buiten de repo
 agentrun status                   # stand van de taken in de laatste run
-agentrun ps                       # alle sessies op alle gesynchroniseerde machines, plus de wachtrij
+agentrun ps                       # alle sessies op alle gesynchroniseerde machines, hun subagents en de wachtrij
 ```
 
 - **Geheugenlimiet** — zware commando's krijgen samen hooguit 65% van het RAM en starten alleen met een limiet die 15% vrij laat. Wie eroverheen gaat, wordt zelf gestopt; de machine en andere sessies draaien door. Groeien andere programma's ondertussen, dan stopt het commando zodra de helft van die reserve op is. Er loopt één zwaar commando tegelijk per machine. Vereist Linux met systemd en cgroup v2; waar de limiet niet kan worden afgedwongen, weigert het script het commando. Aanpassen per machine in `~/.config/agent-runs/config.json`: `{ "heavy_percent": 65, "free_percent": 15 }`.
@@ -115,6 +115,9 @@ agentrun ps                       # alle sessies op alle gesynchroniseerde machi
 - **Runmap** — alles staat in `~/.local/share/agent-runs/`: per project de runs (plan, besluiten, rapporten, reviews, samenvatting) en het testbewijs, per machine de sessiestatus. In een project is `.agents/runs` een link daarheen, die buiten Git blijft. Het formaat staat in `skills/using-subagents/references/run-contract.md`.
 - **Synchroniseren** — de map is conflictvrij opgezet: runs en sessies hebben de machinenaam in hun pad en elk bestand heeft één schrijver. Synchroniseer `~/.local/share/agent-runs/` bijvoorbeeld met Mutagen in `two-way-safe`. Locks staan er bewust buiten, in `~/.local/state/agent-runs/`. Laat de map op de tweede machine aanmaken met rechten `0700`. Zet geen secrets of persoonsgegevens in rapporten.
 - **Automatisch** — hooks (Claude Code, Antigravity) en een plugin (OpenCode) geven elke agent de machineregels mee en houden de sessiestatus bij. Doel, verwachte eindtijd en benodigdheden vult de agent zelf in met `agentrun set`. Zonder doel toont `ps` de sessietitel of de eerste regel van je opdracht, met alles wat op een sleutel lijkt weggelaten.
+- **Subagents en crashes** — `ps` toont per sessie de lopende subagents, met hoe lang ze bezig zijn en wanneer ze voor het laatst iets deden. In Antigravity ontbreekt hun naam. `crashed` betekent dat het programma van een bezige sessie weg is; dat is alleen te zien op de machine waar die sessie draaide.
+- **Update per uur** — bij een run van langer dan ongeveer een uur zet de coordinator een timer en meldt hij elk uur in de chat wat af is, wat loopt en wat wacht. De timer gaat af zodra de coordinator niets te doen heeft, in Claude Code tot een half uur later. Blijft een update lang uit, dan is dat het signaal: kijk met `agentrun ps` in een terminal.
+- **Secrets in commando's** — het script verbergt wat het als sleutel of wachtwoord herkent in vastgelegde commando's en doelen. Dat is een vangnet: ongewone vormen glippen erdoor en de uitvoer in de logs wordt niet opgeschoond.
 
 ## OpenCode-configuratie
 
@@ -261,7 +264,7 @@ Naast OpenCode en Claude Code ondersteunt de repo de Antigravity CLI (`agy`); al
 | `antigravity/AGENTS.md` | `~/.gemini/config/AGENTS.md` | Symlink. Globale regels, altijd actief: dezelfde inhoud als `claude/CLAUDE.md`, maar met Antigravity-toolnamen (`ask_question`, `invoke_subagent`, skills activeren). **Houd beide bestanden synchroon.** |
 | `antigravity/agents/*.md` (`orchestrator`, `implementer`, `code-reviewer`, `security-reviewer`, `tdd-expert`, `ui-reviewer`, `simple-code-checker`) | `~/.gemini/config/agents/` | Symlink per bestand. |
 | `antigravity/configs/tdvg-settings.json` | `~/.gemini/antigravity-cli/settings.json` | **JSON-merge**, geen symlink: de CLI herschrijft dit bestand zelf. `permissions.deny`: `read_file(.env.keys)`, shell-commando's met `.env.keys` als 2e t/m 5e woord, en force-push (`git push` met `--force*` of een `-f`-vlag als 3e t/m 6e woord, ook gecombineerd zoals `-fu`). |
-| `antigravity/configs/tdvg-hooks.json` | `~/.gemini/config/hooks.json` | **JSON-merge**: machineregels en sessiestatus via `agentrun`. Gebaseerd op de officiële hooks-documentatie, nog niet live getest. |
+| `antigravity/configs/tdvg-hooks.json` | `~/.gemini/config/hooks.json` | **JSON-merge**: machineregels en sessiestatus via `agentrun`. Live getest met `agy` 1.6.4; geen enkele hook noemt de naam van een subagent, dus `ps` toont alleen een kort id. |
 | `antigravity/configs/tdvg-mcp.json` | `~/.gemini/config/mcp_config.json` | **JSON-merge**: context7 en deepwiki (Streamable HTTP via `url`). Een leeg bestand telt als leeg object. |
 
 De merge-regels, backups en het terugdraaien zijn gelijk aan die van Claude Code (zie [Merge-regels](#merge-regels)). Persoonlijke keuzes zoals `agentMode`, `toolPermission`, de sandbox en het model blijven buiten de TDVG-laag.

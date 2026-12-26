@@ -21,6 +21,8 @@ Start a dry run of the slowest check right away, and go through this list while 
       under `systemd-inhibit --what=sleep:idle`.
 - [ ] Tests and services work now. Containers that do heavy work have a memory limit, or
       the user accepts the risk (`machine-safety.md`).
+- [ ] The user knows that an update comes about every hour, and that a missing one means
+      something is wrong: `agentrun ps` in a terminal then shows what.
 - [ ] There is more independent work than one chain, so a blocked task does not
       block the night.
 
@@ -65,6 +67,28 @@ e-mail addresses out of the export, and ask.
 - At a usage limit: record where you are, so the run can be resumed.
 - Approaching the deadline: start no new task, finish and verify what is open.
 
+## The hourly update
+
+For every run that takes longer than about an hour, also when the user is around. It
+tells the user that the work goes on, and it makes you look for a stuck worker.
+
+Right after the first dispatch, set a repeating timer of one hour with the scheduler of
+the harness (`harness-notes.md`) and this prompt:
+
+```
+Hourly update of run <run>. Run `agentrun status <run>` and `agentrun ps`. Tell the user
+in at most six lines: finished since the last update, running now and last active when,
+waiting or parked, and the expected end. Act on a stuck worker, then continue the run.
+```
+
+- Give the update as a normal chat message, also when nothing changed. Say so then.
+- Base it on those two commands, not on what you remember.
+- A long turn of your own delays the timer: it fires when you are idle. Dispatch in the
+  background and end your turn.
+- Remove the timer when the run is finished or stopped.
+- No scheduler here: give the update whenever a worker reports and the last one is more
+  than an hour old, and tell the user beforehand that it is not exact.
+
 ## Resuming after a crash or restart
 
 1. `agentrun status <run>`, `git status`, `git log`, `decisions.md`, `agentrun ps`.
@@ -74,7 +98,8 @@ e-mail addresses out of the export, and ask.
    heavy queue.
 4. If the machine went down, find the cause first (`journalctl -b -1 -e`), or the
    next attempt ends the same way.
-5. Continue with the first task that is not accepted.
+5. Set the timer for the hourly update again if it is gone.
+6. Continue with the first task that is not accepted.
 
 ## The summary in the morning
 

@@ -1,6 +1,6 @@
 # Harness notes
 
-How the concepts map to three harnesses. Checked on 2026-12-25 against the official
+How the concepts map to three harnesses. Checked on 2026-12-26 against the official
 documentation of Claude Code 2.1.357, OpenCode 2.6.7 and Antigravity CLI 1.6.4.
 Harnesses change fast: when something differs, trust the tool you have in front of you.
 
@@ -15,7 +15,8 @@ Harnesses change fast: when something differs, trust the tool you have in front 
 | Nesting by default | 3 levels | 2 levels | 5 levels |
 | Worktree per worker | `isolation: worktree` | none; create one yourself | `Workspace: branch` |
 | Model per worker | per call or in the definition | per call or in the definition | `inherit`, `flash`, `pro` |
-| Overview hooks | full | full | no waiting state, no end of session |
+| Overview hooks | full | full | no waiting state, no end of session, workers without a name |
+| Timer for the hourly update | `CronCreate`, `CronDelete` | `automation` tools | `schedule`, stop with `manage_task` |
 
 A worker never sees your conversation, and its result is not shown to the user. The
 harness maximum for nesting is no invitation: only the coordinator dispatches.
@@ -27,6 +28,9 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
 - Background workers wake you when they finish. The built-in `Explore` and `Plan`
   agents cannot write a report and cannot be resumed; take their answer from the
   message.
+- A timer from `CronCreate` belongs to this conversation. It fires only when you are idle,
+  an hourly one up to half an hour late, and not under `claude -p`. After
+  `claude --resume` it is still there; check with `CronList`.
 - Worktrees start from the default branch unless the setting `worktree.baseRef` is
   `"head"`. Ignored files such as `.env` come along only through `.worktreeinclude`.
 - A foreground command may run 10 minutes at most; use `run_in_background` for
@@ -47,6 +51,10 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
 - Workers always run in the background; you get a message when they finish. The
   setting for nesting is `experimental.subagent_depth`.
 - There is no to-do tool. The run folder holds the state.
+- The timer is an automation: `tools.automation.create` with trigger
+  `{ type: "every", every: "1 hour" }` and a prompt action to this session. The tools are
+  still experimental, and an automation outlives the session: delete yours when the run
+  ends. The list also shows those of other sessions; leave them alone.
 - An `ask` permission waits forever when nobody is there; `opencode run` rejects it
   instead and goes on. The TDVG rules ask for `rm` and `git push`. `--auto` approves
   everything that is not denied, those two included, so use it only with a policy in the
@@ -78,6 +86,8 @@ harness maximum for nesting is no invitation: only the coordinator dispatches.
 - An agent definition with an unknown tool name does not start, and without `tools`
   it gets only a small read-only set. `skills:` does not load the skill text; the
   agent has to activate its skills.
+- `schedule` takes a `CronExpression` and a `Prompt`. Set `IsDaemon` to true, or the timer
+  stops with your current task.
 - Workers keep their context after they finish; `manage_subagents` lists and stops
   them. `self`, `/swarm`, `/boost` and `/teamwork` are not a TDVG route.
 - Permission prompts of workers reach the user and wait. `agy -p` refuses what is not

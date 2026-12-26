@@ -66,6 +66,8 @@ clean context, independence or real parallel time, not by default.
   two or three are worth it.
 - Give each worker a complete contract (`references/dispatching.md`). It knows
   nothing but what you write down.
+- When the run takes longer than about an hour, set a timer after the first dispatch and
+  give the user an update in the chat every hour (`references/unattended-runs.md`).
 - After each result: `agentrun status <run>`, log decisions in `decisions.md`, and move
   on. Do not redo or shadow the work of a running agent.
 
@@ -104,7 +106,7 @@ only; `--help` explains the options.
 | `new SLUG` | Create a run folder outside the repository, reachable through `.agents/runs` |
 | `status [RUN]` | Task states, read from the report files |
 | `set --goal … --eta 90m --needs …` | Tell other sessions what this session does |
-| `ps` | All sessions on all synced machines, and the heavy queue |
+| `ps` | All sessions on all synced machines, their workers and when each was last active, and the heavy queue |
 
 ## References
 
@@ -118,7 +120,7 @@ Read a reference when you reach its phase, not up front.
 | `references/parallel-work.md` | More than one worker is active |
 | `references/reviews.md` | Choosing a tier, reviewing, fixing, the final checks |
 | `references/machine-safety.md` | Running anything heavy, starting servers, a slow or full machine |
-| `references/unattended-runs.md` | The user leaves, or a run must be resumed |
+| `references/unattended-runs.md` | The user leaves, a run takes longer than an hour, or a run must be resumed |
 | `references/commits.md` | Workers may commit |
 | `references/harness-notes.md` | Using OpenCode, Claude Code or Antigravity CLI mechanics |
 

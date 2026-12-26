@@ -50,7 +50,9 @@ has one writer; never edit a run of another host. Locks stay outside it.
 - No screenshots, logs or reports in the repository itself.
 - No secrets or personal data in any of these files, and none in the goal of
   `agentrun set` or on a command line: they are stored, shown to other agents and
-  synced.
+  synced. The script hides what it recognises as a key or password in commands and
+  goals. That is a safety net: it misses unusual forms, and it does not touch the output
+  that a command writes to its log.
 
 ## Report and review files
 
@@ -84,7 +86,9 @@ is valid for that exact code and command, on that machine, for twelve hours.
 ## Session overview
 
 `agentrun ps` shows every session: project, branch, state, goal, expected end and
-needs. Hooks keep the state current in Claude Code, OpenCode and Antigravity. Goal,
+needs, and under it each running worker with the time it was last active. `crashed` means
+that the harness of a busy session is gone; this shows only on the machine it ran on.
+Hooks keep the state current in Claude Code, OpenCode and Antigravity. Goal,
 end and needs come from you:
 
 ```bash
