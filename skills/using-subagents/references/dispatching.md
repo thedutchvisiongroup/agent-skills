@@ -59,9 +59,10 @@ fresh one when the approach failed or the worker lost its way.
 - Prepare the contracts of the next tasks, read finished reports, or wait. Do not
   investigate or build the same thing yourself.
 - Do not poll in a loop. Let the harness wake you, or wait on a condition.
-- `agentrun ps` shows per worker when it was last active. A worker is stuck when that is
-  longer ago than its longest command and it does not wait in the heavy queue. Look at
-  its output, then stop and re-brief it.
+- `agentrun ps` shows per worker when it was last active. During a command that time
+  stands still. A worker is stuck when it is quiet for longer than its longest command
+  may take; for `agentrun` that includes up to 30 minutes of waiting for its turn. Look
+  at its output, then stop and re-brief it.
 - Do not send a worker a message to ask whether it is alive. It reads messages between
   two steps, so a stuck worker does not answer and a healthy one loses its thread.
 

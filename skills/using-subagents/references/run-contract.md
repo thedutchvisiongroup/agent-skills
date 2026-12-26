@@ -51,8 +51,9 @@ has one writer; never edit a run of another host. Locks stay outside it.
 - No secrets or personal data in any of these files, and none in the goal of
   `agentrun set` or on a command line: they are stored, shown to other agents and
   synced. The script hides what it recognises as a key or password in commands and
-  goals. That is a safety net: it misses unusual forms, and it does not touch the output
-  that a command writes to its log.
+  goals. That is a safety net: it misses short options such as `-p` and `-u`, unusual
+  names and unusual keys, and it does not touch the output that a command writes to its
+  log.
 
 ## Report and review files
 

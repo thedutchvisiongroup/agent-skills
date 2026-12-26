@@ -280,6 +280,22 @@ class HeavyCommandTests(AgentRunTestCase):
         for kept in ("MODE=ci", "--max-tokens=5", "example.com/x"):
             self.assertIn(kept, stored)
 
+    def test_a_secret_argument_is_hidden_up_to_its_end(self):
+        secret = 'ab\'c "horse"\nbattery'
+        command = ("true", "--passphrase", secret, "--build-arg", f"SSH_KEY={secret}")
+        self.ok("check", "--", *command, "MODE=ci")
+        stored = self.record()["command"]
+        for part in ("ab", "horse", "battery"):
+            self.assertNotIn(part, stored)
+        self.assertIn("MODE=ci", stored)
+
+    def test_the_system_journal_does_not_get_the_command(self):
+        """systemd logs the description of every scope that it starts."""
+        unit = "$(basename $(cut -d: -f3 /proc/self/cgroup))"
+        script = f"systemctl --user show --value -p Description {unit}"
+        output = self.ok("heavy", "--", "env", "API_TOKEN=s3cret", "sh", "-c", script)
+        self.assertIn("\nagentrun\n", output)
+
     def test_commands_that_differ_only_in_a_secret_are_different_commands(self):
         for value in ("one", "two"):
             self.ok("check", "--", "env", f"API_TOKEN={value}", *self.count_run)
@@ -607,6 +623,25 @@ class SessionTests(AgentRunTestCase):
         self.hook("UserPromptSubmit", prompt="x" * 60_000)
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_common_forms_of_secrets_are_hidden_in_text(self):
+        for text, expected in (
+            ('-H "Authorization: Bearer abc" x', '-H "Authorization: ***" x'),
+            ("X-Api-Key: abc", "X-Api-Key: ***"),
+            ('{"password": "a b", "user": "c"}', '{"password": ***, "user": "c"}'),
+            ("MYSQL_PWD=abc PWD=/srv", "MYSQL_PWD=*** PWD=/srv"),
+            ("https://abc@host/x", "https://***@host/x"),
+            ("https://user:a@b@host/x", "https://***@host/x"),
+            ("sk_live_" + "a1" * 12, "***"),
+            ("npm_" + "a1" * 18, "***"),
+            ("npm_config_loglevel=silent", "npm_config_loglevel=silent"),
+            (
+                "a -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- b",
+                "a *** b",
+            ),
+        ):
+            with self.subTest(text):
+                self.assertEqual(load_script().hide_secrets(text), expected)
+
     def test_hiding_secrets_stays_fast_on_strange_input(self):
         started = time.monotonic()
         for text in (
@@ -622,8 +657,42 @@ class SessionTests(AgentRunTestCase):
         self.hook("UserPromptSubmit", prompt="Fix the export")
         folder = self.data / "sessions" / "laptop"
         folder.mkdir()
-        (folder / "claude-x.json").write_text('{"updated": "yesterday"}')
+        now = time.time()
+        for number, damage in enumerate(
+            (
+                {"updated": "yesterday"},
+                {"workers": None},
+                {"workers": {"w1": {"name": "implementer"}}},
+                {"pid": "../1", "pid_started": "1"},
+                {"eta": 1e30},
+            )
+        ):
+            session = {"state": "working", "since": now, "updated": now} | damage
+            # The folder tells the machine, whatever the file says.
+            for host in ("laptop", "testhost"):
+                path = self.data / "sessions" / host / f"claude-{number}.json"
+                path.write_text(json.dumps(session | {"host": "testhost"}))
         self.assertIn("Fix the export", self.ps())
+        self.assertIn("unreadable session file", self.ps())
+
+    def test_a_session_of_another_machine_is_never_called_crashed(self):
+        self.hook_of_a_harness_that_exits("UserPromptSubmit")
+        self.assertIn("crashed", self.line("acme--demo"))
+        sessions = self.data / "sessions"
+        (sessions / "testhost").rename(sessions / "laptop")
+        self.assertIn("working", self.line("laptop/claude"))
+
+    def test_the_number_of_workers_on_screen_is_limited(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.worker("SubagentStart", "w1")
+
+        def add_workers(session):
+            (worker,) = session["workers"].values()
+            session["workers"] = {str(number): worker for number in range(500)}
+
+        self.change_session(add_workers)
+        self.assertLess(len(self.ps().splitlines()), 30)
+        self.assertIn("480 more", self.ps())
 
     def test_changes_to_a_session_wait_for_each_other(self):
         self.hook("SessionStart", source="startup")
@@ -693,6 +762,21 @@ class SessionTests(AgentRunTestCase):
         self.assertIn("running 1h00m, last active 1h00m ago", silent)
         self.assertIn("running 1h00m, last active 0m ago", busy)
 
+    def test_a_worker_that_goes_on_after_an_interrupt_shows_up_again(self):
+        self.hook("UserPromptSubmit", prompt="go")
+        self.worker("SubagentStart", "w1")
+        self.hook("Interrupt")
+        self.worker("PostToolUse", "w1", tool_name="Bash")
+        self.assertIn("idle", self.line("acme--demo"))  # may be a late event
+
+        def half_a_minute_passes(session):
+            session["since"] -= 31
+
+        self.change_session(half_a_minute_passes)
+        self.worker("PostToolUse", "w1", tool_name="Bash")
+        self.assertIn("working", self.line("acme--demo"))
+        self.assertIn("implementer", self.ps())
+
     def test_a_finished_worker_disappears(self):
         self.hook("UserPromptSubmit", prompt="go")
         self.worker("SubagentStart", "w1")
@@ -747,6 +831,8 @@ class SessionTests(AgentRunTestCase):
         line = self.line("acme--demo")
         self.assertIn("stopped", line)
         self.assertIn("authentication_failed", line)
+        self.hook("StopFailure", error="401 for sk-abcdefghijklmnop")
+        self.assertIn("401 for ***", self.line("acme--demo"))
 
     def test_ended_sessions_are_hidden_by_default(self):
         self.hook("SessionEnd", reason="exit")

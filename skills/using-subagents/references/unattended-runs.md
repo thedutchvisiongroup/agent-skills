@@ -21,8 +21,8 @@ Start a dry run of the slowest check right away, and go through this list while 
       under `systemd-inhibit --what=sleep:idle`.
 - [ ] Tests and services work now. Containers that do heavy work have a memory limit, or
       the user accepts the risk (`machine-safety.md`).
-- [ ] The user knows that an update comes about every hour, and that a missing one means
-      something is wrong: `agentrun ps` in a terminal then shows what.
+- [ ] The user knows that an update comes about every hour, and that one which is more
+      than half an hour late is a reason to run `agentrun ps` in a terminal.
 - [ ] There is more independent work than one chain, so a blocked task does not
       block the night.
 
@@ -78,7 +78,7 @@ the harness (`harness-notes.md`) and this prompt:
 ```
 Hourly update of run <run>. Run `agentrun status <run>` and `agentrun ps`. Tell the user
 in at most six lines: finished since the last update, running now and last active when,
-waiting or parked, and the expected end. Act on a stuck worker, then continue the run.
+waiting or parked, and the expected end. Act on a stuck worker of this run, then go on.
 ```
 
 - Give the update as a normal chat message, also when nothing changed. Say so then.
